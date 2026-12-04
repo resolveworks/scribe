@@ -9,42 +9,48 @@ import android.os.Handler
 import android.os.Looper
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineStream
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import works.resolve.scribe.ime.AudioLevels
 
 /**
- * One streaming Sherpa recognizer and at most one microphone session.
- * The caller's serialized worker owns load/start/stop/close. During a session
- * only the decoder calls Sherpa; stop joins it before release. Events carry the
- * session ID and are delivered on the main thread. Each segment's partials and
- * final share a segment ID.
+ * One cached recognizer per process and at most one microphone session. The worker
+ * owns model loading and session start/stop across IME instances. Only the decoder
+ * calls Sherpa during a session; the worker joins it before reusing or replacing
+ * the recognizer. Callbacks are session-scoped and delivered on the main thread. Each
+ * segment's partials and final share a segment ID.
  */
-internal class DictationEngine(
-    private val context: Context,
-    private val onReady: (Long) -> Unit,
-    private val onPartial: (Long, Long, String) -> Unit,
-    private val onFinal: (Long, Long, String) -> Unit,
-    private val onError: (Long) -> Unit,
-    private val onLevel: (Long, Float) -> Unit
-) {
+internal object DictationEngine {
+    class Callbacks(
+        val onReady: (Long) -> Unit,
+        val onPartial: (Long, Long, String) -> Unit,
+        val onFinal: (Long, Long, String) -> Unit,
+        val onError: (Long) -> Unit,
+        val onLevel: (Long, Float) -> Unit
+    )
+
+    val worker: Executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private var loadedModel: SpeechModel? = null
-    private var recognizer: OnlineRecognizer? = null
+    private val recognizers = RecognizerCache<OnlineRecognizer> { it.release() }
     private var session: Session? = null
 
-    fun load(model: SpeechModel) {
+    fun start(
+        context: Context,
+        model: SpeechModel,
+        id: Long,
+        callbacks: Callbacks,
+        isCurrent: () -> Boolean
+    ) {
         check(session == null)
-        if (loadedModel == model) return
+        val recognizer = recognizers.getOrLoad(model) {
+            val directory = SpeechModels.directory(context, model)
+            OnlineRecognizer(config = model.config(directory))
+        }
+        // A model load can outlast the keyboard. Keep it warm without opening the mic.
+        if (!isCurrent()) return
 
-        releaseRecognizer()
-        val directory = SpeechModels.directory(context, model)
-        recognizer = OnlineRecognizer(config = model.config(directory))
-        loadedModel = model
-    }
-
-    fun start(id: Long) {
-        check(session == null)
-        val started = Session(id, checkNotNull(recognizer))
+        val started = Session(id, recognizer, callbacks)
         started.decoder = Thread({ decode(started) }, "scribe-sherpa-decode")
         started.capture = Thread({ capture(started) }, "scribe-mic-capture")
         session = started
@@ -70,22 +76,10 @@ internal class DictationEngine(
         session = null
     }
 
-    fun close() {
-        stop(keepTrailingText = false)
-        releaseRecognizer()
-    }
-
-    private fun releaseRecognizer() {
-        val releasing = recognizer
-        recognizer = null
-        loadedModel = null
-        releasing?.release()
-    }
-
     private fun fail(session: Session) {
         session.drain = false
         session.record = false
-        main.post { onError(session.id) }
+        main.post { session.callbacks.onError(session.id) }
     }
 
     // The service checks permission before starting; revocation routes to onError.
@@ -106,7 +100,7 @@ internal class DictationEngine(
             if (!session.record) return
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-            main.post { onReady(session.id) }
+            main.post { session.callbacks.onReady(session.id) }
 
             val samples = FloatArray(READ_SAMPLES)
             while (session.record) {
@@ -118,7 +112,7 @@ internal class DictationEngine(
                 val chunk = samples.copyOf(read)
                 session.audio.add(chunk)
                 val level = AudioLevels.magnitudeOf(AudioLevels.rms(chunk))
-                main.post { onLevel(session.id, level) }
+                main.post { session.callbacks.onLevel(session.id, level) }
             }
         } catch (_: Exception) {
             if (session.record) fail(session)
@@ -164,13 +158,13 @@ internal class DictationEngine(
                 val currentSegment = segmentId
                 if (recognizer.isEndpoint(stream)) {
                     if (text.isNotEmpty() || lastPartial.isNotEmpty()) {
-                        main.post { onFinal(session.id, currentSegment, text) }
+                        main.post { session.callbacks.onFinal(session.id, currentSegment, text) }
                     }
                     recognizer.reset(stream)
                     segmentId++
                     lastPartial = ""
                 } else if (text != lastPartial) {
-                    main.post { onPartial(session.id, currentSegment, text) }
+                    main.post { session.callbacks.onPartial(session.id, currentSegment, text) }
                     lastPartial = text
                 }
             }
@@ -182,7 +176,7 @@ internal class DictationEngine(
                 val text = recognizer.getResult(stream).text.trim()
                 if (text.isNotEmpty() || lastPartial.isNotEmpty()) {
                     val currentSegment = segmentId
-                    main.post { onFinal(session.id, currentSegment, text) }
+                    main.post { session.callbacks.onFinal(session.id, currentSegment, text) }
                 }
             }
         }
@@ -192,7 +186,11 @@ internal class DictationEngine(
         while (recognizer.isReady(stream)) recognizer.decode(stream)
     }
 
-    private class Session(val id: Long, val recognizer: OnlineRecognizer) {
+    private class Session(
+        val id: Long,
+        val recognizer: OnlineRecognizer,
+        val callbacks: Callbacks
+    ) {
         @Volatile var record = true
 
         @Volatile var drain = true
@@ -202,17 +200,15 @@ internal class DictationEngine(
         lateinit var decoder: Thread
     }
 
-    private companion object {
-        const val SAMPLE_RATE = 16000
-        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
-        const val ENCODING = AudioFormat.ENCODING_PCM_FLOAT
-        const val READ_SAMPLES = 512 // ~32 ms at 16 kHz
-        const val MIN_BUFFER_BYTES = 2 * READ_SAMPLES * Float.SIZE_BYTES
-        const val QUEUE_CHUNKS = 96 // ~3 s of input
+    private const val SAMPLE_RATE = 16000
+    private const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
+    private const val ENCODING = AudioFormat.ENCODING_PCM_FLOAT
+    private const val READ_SAMPLES = 512 // ~32 ms at 16 kHz
+    private const val MIN_BUFFER_BYTES = 2 * READ_SAMPLES * Float.SIZE_BYTES
+    private const val QUEUE_CHUNKS = 96 // ~3 s of input
 
-        // inputFinished flushes features, not the encoder window, whose size Kotlin can't query.
-        // Pad for the catalogue's chunk intervals (up to 1.92 s) plus framing slack.
-        const val TAIL_SAMPLES = SAMPLE_RATE * 5 / 2
-        val END_OF_STREAM = FloatArray(0)
-    }
+    // inputFinished flushes features, not the encoder window, whose size Kotlin can't query.
+    // Pad for the catalogue's chunk intervals (up to 1.92 s) plus framing slack.
+    private const val TAIL_SAMPLES = SAMPLE_RATE * 5 / 2
+    private val END_OF_STREAM = FloatArray(0)
 }

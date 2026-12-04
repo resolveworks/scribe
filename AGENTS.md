@@ -30,8 +30,9 @@ runtimes, non-voice keyboards, transcript history, cloud services.
     Resolve model paths into app-private storage.
   - `SpeechModels.kt`, `ModelSetup.kt` — direct official archive downloads,
     installation, selection, and process-scoped setup operations.
-  - `DictationEngine.kt` — `AudioRecord` capture for Sherpa's streaming recognizer.
-    Decode on a separate thread; recognizer lifecycle and joins run on the service worker.
+  - `DictationEngine.kt`, `RecognizerCache.kt` — one warm Sherpa recognizer per
+    process. The IME starts/stops microphone sessions on the shared serial worker;
+    inference runs on a separate decoder thread.
   - `ime/ImePolicies.kt` — pure policy helpers for editor actions and text
     edits; put new editing policy here, not in the service.
 - `app/src/main/res/` — icons and `xml/input_method.xml` (one voice subtype,
@@ -59,8 +60,8 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - **Toolchain stays bleeding-edge.** Never downgrade AGP, Kotlin, Gradle,
   or libraries to fix something — find the current-API way.
 - **Never call Sherpa on the main thread.** Load/release native recognizers
-  on the service's serialized worker. One decoder thread handles
-  inference; join it without a timeout before releasing or replacing them.
+  on the shared dictation worker. One decoder thread handles inference; join it
+  without a timeout before reusing or replacing the recognizer.
 - **A hypothesis is not a final.** Compose partials, commit only recognized
   finals, and discard stale callbacks when the editor/session changes.
 - **Never log or persist transcripts or audio.** Recognition is on-device;

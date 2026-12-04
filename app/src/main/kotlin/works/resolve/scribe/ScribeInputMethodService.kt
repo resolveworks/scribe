@@ -24,8 +24,6 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import works.resolve.scribe.ime.DictationEdits
 import works.resolve.scribe.ime.EditorActions
 import works.resolve.scribe.ime.TextJoining
@@ -43,9 +41,14 @@ class ScribeInputMethodService :
     SavedStateRegistryOwner {
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var worker: ExecutorService
-
-    private lateinit var engine: DictationEngine
+    private val engine = DictationEngine
+    private val engineCallbacks = DictationEngine.Callbacks(
+        onReady = ::onEngineReady,
+        onPartial = ::onPartialText,
+        onFinal = ::onFinalLine,
+        onError = ::onEngineError,
+        onLevel = ::onMicLevel
+    )
     private var destroyed = false
     private var inputViewActive = false
 
@@ -87,22 +90,11 @@ class ScribeInputMethodService :
         savedStateController.performAttach()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        worker = Executors.newSingleThreadExecutor()
-        engine = DictationEngine(
-            context = this,
-            onReady = ::onEngineReady,
-            onPartial = ::onPartialText,
-            onFinal = ::onFinalLine,
-            onError = ::onEngineError,
-            onLevel = ::onMicLevel
-        )
     }
 
     override fun onDestroy() {
         destroyed = true
         stopDictation(keepTrailingText = false)
-        worker.execute { engine.close() }
-        worker.shutdown()
         inputComposeView?.disposeComposition()
         inputComposeView = null
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
@@ -219,7 +211,7 @@ class ScribeInputMethodService :
         val session = EditorSession(++nextSessionId, connection)
         activeSession = session
         dictationState = DictationState.LOADING
-        worker.execute {
+        engine.worker.execute {
             if (activeSession !== session) return@execute
             val model = SpeechModels.selectedModel(this)
             if (model == null || !micPermissionGranted()) {
@@ -232,8 +224,9 @@ class ScribeInputMethodService :
                 return@execute
             }
             try {
-                engine.load(model)
-                if (activeSession === session) engine.start(session.id)
+                engine.start(applicationContext, model, session.id, engineCallbacks) {
+                    activeSession === session
+                }
             } catch (_: Exception) {
                 main.post { onEngineError(session.id) }
             } catch (_: LinkageError) {
@@ -253,8 +246,9 @@ class ScribeInputMethodService :
         } else if (stopping != null) {
             finishingSession = stopping
         }
-        if (destroyed || stopping == null) return
-        worker.execute {
+        if (stopping == null) return
+        // The shared worker must finish this session even if the IME is being destroyed.
+        engine.worker.execute {
             engine.stop(keepTrailingText)
             if (keepTrailingText) {
                 // The decoder has posted any remaining finals before stop returns.
