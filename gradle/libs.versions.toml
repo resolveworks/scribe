@@ -9,6 +9,7 @@ lifecycle = "2.11.0"
 savedstate = "1.5.0"
 junit = "4.13.2"
 sherpaOnnx = "2.0.3"
+commonsCompress = "1.28.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -20,6 +21,7 @@ androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling
 androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-savedstate = { module = "androidx.savedstate:savedstate", version.ref = "savedstate" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

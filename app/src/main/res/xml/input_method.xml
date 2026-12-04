@@ -3,8 +3,7 @@
     android:settingsActivity="works.resolve.scribe.MainActivity">
 
     <subtype
-        android:label="@string/ime_subtype_voice_en"
-        android:languageTag="en-US"
+        android:label="@string/ime_subtype_voice"
         android:imeSubtypeMode="voice"
         android:isAuxiliary="true"
         android:overridesImplicitlyEnabledSubtype="true" />

@@ -28,7 +28,7 @@
     <string name="setup_download_failed">Could not download or install this model. Try again.</string>
     <string name="setup_use_model_failed">Could not activate this model. Try again.</string>
 
-    <string name="ime_subtype_voice_en">English (voice)</string>
+    <string name="ime_subtype_voice">Scribe Voice</string>
     <string name="ime_cd_back">Back to previous keyboard</string>
     <string name="ime_cd_mic_start">Start voice dictation</string>
     <string name="ime_cd_mic_listening">Listening for dictation</string>

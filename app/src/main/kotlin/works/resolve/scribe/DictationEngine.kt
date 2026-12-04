@@ -266,7 +266,10 @@ internal class DictationEngine(
     private class Session(val id: Long, val backend: Backend) {
         @Volatile var record = true
         @Volatile var drain = true
-        val audio = LinkedBlockingQueue<FloatArray>(QUEUE_CHUNKS + 1)
+        // A whole-segment decode can stall consumption longer than one streaming step.
+        private val chunks =
+            if (backend is Backend.Offline) OFFLINE_QUEUE_CHUNKS else ONLINE_QUEUE_CHUNKS
+        val audio = LinkedBlockingQueue<FloatArray>(chunks + 1)
         lateinit var capture: Thread
         lateinit var decoder: Thread
     }
@@ -277,7 +280,8 @@ internal class DictationEngine(
         const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
         const val READ_SAMPLES = 512 // ~32 ms at 16 kHz
         const val MIN_BUFFER_BYTES = 2048
-        const val QUEUE_CHUNKS = 96 // ~3 s of input, plus the end marker
+        const val ONLINE_QUEUE_CHUNKS = 96 // ~3 s of input
+        const val OFFLINE_QUEUE_CHUNKS = 384 // ~12 s of input
 
         // inputFinished flushes features, not the encoder window, whose size Kotlin can't query.
         // Pad for two 1.12 s chunk intervals (longest upstream Kotlin preset) plus framing slack.
