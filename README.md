@@ -38,10 +38,10 @@ and tap **Use**. Installed models stay on the device. The new selection takes
 effect the next time the keyboard opens. Internet access is needed only for
 model downloads; both recognition modes and model switching work without it.
 
-The picker is generated from Sherpa's upstream examples and release metadata,
-not maintained as a separate model list. It displays the CPU models for which
-those sources provide an Android-compatible configuration and a matching release
-archive. It isn't a browser for every asset in Sherpa's releases.
+The picker uses the CPU presets bundled in Sherpa's Android library. Scribe
+downloads each archive directly from Sherpa's official `asr-models` release
+on GitHub and checks the archive before installing it. Browsing the presets
+and switching between installed models work offline.
 
 ## Privacy
 
@@ -58,12 +58,6 @@ Requires JDK 17 and the Android API 37 SDK.
 
 Gradle downloads the pinned Sherpa-ONNX Android AAR from the upstream GitHub
 release. The ARM64 APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
-
-The generated model snapshot is checked in; regular builds don't need a Sherpa
-source checkout. To refresh it, run `tools/generate-sherpa-catalog.py` with
-Python 3.11+ and the pinned Sherpa source in `~/Projects/sherpa-onnx`, or pass
-`--sherpa` with the checkout path. Update the generator's pinned source along
-with the runtime version. Don't edit individual generated entries by hand.
 
 ## License
 

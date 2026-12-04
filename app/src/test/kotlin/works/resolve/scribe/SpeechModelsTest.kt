@@ -33,8 +33,6 @@ class SpeechModelsTest {
         }
         val model = SpeechModel(
             id = "model",
-            sizeBytes = archive.length(),
-            sha256 = null,
             files = listOf("encoder.onnx"),
             streaming = true,
             config = { error("Not needed for extraction") }

@@ -18,6 +18,7 @@ internal data class ModelSetupOperation(
 
 internal data class ModelSetupState(
     val loading: Boolean = true,
+    val models: List<SpeechModel> = emptyList(),
     val installed: Set<SpeechModel> = emptySet(),
     val active: SpeechModel? = null,
     val operation: ModelSetupOperation? = null,
@@ -55,7 +56,14 @@ internal object ModelSetup {
         if (download == installed) return
 
         val errors = current.errors - model
-        val progress = if (download) ModelInstallProgress(ModelInstallPhase.DOWNLOAD, 0) else null
+        val progress = if (download) {
+            ModelInstallProgress(
+                ModelInstallPhase.DOWNLOAD,
+                null
+            )
+        } else {
+            null
+        }
         mutableState.value = current.copy(
             operation = ModelSetupOperation(model, progress),
             errors = errors
@@ -95,11 +103,11 @@ internal object ModelSetup {
         context: Context,
         errors: Map<SpeechModel, ModelSetupError>
     ): ModelSetupState {
-        val installed = GeneratedSherpaCatalog.models
-            .filter { SpeechModels.isInstalled(context, it) }
-            .toSet()
+        val models = SherpaPresets.models
+        val installed = models.filter { SpeechModels.isInstalled(context, it) }.toSet()
         return ModelSetupState(
             loading = false,
+            models = models,
             installed = installed,
             active = SpeechModels.selectedModel(context),
             errors = errors

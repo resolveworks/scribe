@@ -33,7 +33,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import works.resolve.scribe.GeneratedSherpaCatalog
 import works.resolve.scribe.ModelInstallPhase
 import works.resolve.scribe.ModelInstallProgress
 import works.resolve.scribe.ModelSetupError
@@ -57,12 +56,9 @@ internal fun SetupScreen(
     modifier: Modifier = Modifier
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val matchingModels = remember(query) {
+    val matchingModels = remember(query, models.models) {
         val search = query.trim()
-        GeneratedSherpaCatalog.models.filter { model ->
-            model.id.contains(search, ignoreCase = true) ||
-                model.languages?.contains(search, ignoreCase = true) == true
-        }
+        models.models.filter { it.id.contains(search, ignoreCase = true) }
     }
 
     Scaffold(
@@ -158,12 +154,14 @@ internal fun SetupScreen(
                         .padding(horizontal = 16.dp)
                 )
             }
-            if (matchingModels.isEmpty()) {
+            if (models.loading || matchingModels.isEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.setup_models_no_matches),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                    val message = if (models.loading) {
+                        R.string.setup_models_loading
+                    } else {
+                        R.string.setup_models_no_matches
+                    }
+                    Text(stringResource(message), modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
             items(matchingModels, key = { it.id }) { model ->
@@ -184,16 +182,18 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
     val active = models.active == model
     val operation = models.operation?.takeIf { it.model == model }
     val progress = operation?.installProgress
+    val percent = progress?.percent
     val actionLabel = if (installed) R.string.setup_use_model else R.string.setup_download_model
     val status = when {
-        models.loading -> stringResource(R.string.setup_models_loading)
+        progress?.phase == ModelInstallPhase.DOWNLOAD -> if (percent == null) {
+            stringResource(R.string.setup_model_downloading_unknown)
+        } else {
+            stringResource(R.string.setup_model_downloading, percent)
+        }
 
-        progress?.phase == ModelInstallPhase.DOWNLOAD ->
-            stringResource(R.string.setup_model_downloading, progress.percent)
+        percent == 100 -> stringResource(R.string.setup_model_finalizing)
 
-        progress?.percent == 100 -> stringResource(R.string.setup_model_finalizing)
-
-        progress != null -> stringResource(R.string.setup_model_unpacking, progress.percent)
+        percent != null -> stringResource(R.string.setup_model_unpacking, percent)
 
         operation != null -> stringResource(R.string.setup_model_activating)
 
@@ -211,14 +211,11 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
     val type = stringResource(
         if (model.streaming) R.string.setup_model_streaming else R.string.setup_model_offline
     )
-    val sizeMb = (model.sizeBytes + model.extras.sumOf { it.sizeBytes } + 500_000) / 1_000_000
     ListItem(
         headlineContent = { Text(model.id.removePrefix("sherpa-onnx-")) },
         supportingContent = {
             Column {
                 Text(type)
-                model.languages?.takeIf { it.isNotBlank() }?.let { Text(it) }
-                Text(stringResource(R.string.setup_model_size, sizeMb))
                 Text(status)
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
             }
@@ -234,12 +231,12 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
         }
     )
     if (progress != null) {
-        LinearProgressIndicator(
-            progress = { progress.percent / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        )
+        val bar = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        if (percent == null) {
+            LinearProgressIndicator(modifier = bar)
+        } else {
+            LinearProgressIndicator(progress = { percent / 100f }, modifier = bar)
+        }
     }
 }
 
@@ -274,19 +271,21 @@ private fun SetupStep(headline: String, status: String, @DrawableRes iconRes: In
 @Preview(showBackground = true)
 @Composable
 private fun SetupScreenPreview() {
-    val active = GeneratedSherpaCatalog.models.firstOrNull()
-    val unpacking = GeneratedSherpaCatalog.models.getOrNull(1)
+    val active = SpeechModel("streaming-zipformer-en", emptyList(), true) { error("Preview model") }
+    val unpacking = active.copy(id = "whisper-tiny.en", streaming = false)
     ScribeTheme {
         SetupScreen(
             imeEnabled = true,
             micGranted = true,
             models = ModelSetupState(
                 loading = false,
-                installed = setOfNotNull(active),
+                models = listOf(active, unpacking),
+                installed = setOf(active),
                 active = active,
-                operation = unpacking?.let {
-                    ModelSetupOperation(it, ModelInstallProgress(ModelInstallPhase.UNPACK, 40))
-                }
+                operation = ModelSetupOperation(
+                    unpacking,
+                    ModelInstallProgress(ModelInstallPhase.UNPACK, 40)
+                )
             ),
             onOpenImeSettings = {},
             onRequestMicPermission = {},

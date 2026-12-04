@@ -16,9 +16,9 @@
     <string name="setup_models_loading">Checking models…</string>
     <string name="setup_model_streaming">Streaming · Live text</string>
     <string name="setup_model_offline">Offline · Finalized segments only</string>
-    <string name="setup_model_size">Download: about %1$d MB</string>
     <string name="setup_model_not_downloaded">Not downloaded</string>
     <string name="setup_model_downloading">Downloading… %1$d%%</string>
+    <string name="setup_model_downloading_unknown">Downloading…</string>
     <string name="setup_model_unpacking">Unpacking model… %1$d%%</string>
     <string name="setup_model_finalizing">Finishing installation…</string>
     <string name="setup_model_downloaded">Downloaded</string>

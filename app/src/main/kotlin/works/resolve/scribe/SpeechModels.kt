@@ -10,8 +10,6 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.security.MessageDigest
-import java.util.HexFormat
 import javax.net.ssl.HttpsURLConnection
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_NORMAL
@@ -20,7 +18,8 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 
 internal enum class ModelInstallPhase { DOWNLOAD, UNPACK }
 
-internal data class ModelInstallProgress(val phase: ModelInstallPhase, val percent: Int)
+/** A null percent means that the download length is not known. */
+internal data class ModelInstallProgress(val phase: ModelInstallPhase, val percent: Int?)
 
 /** Blocking store. Setup serializes all writes; the IME can read concurrently. */
 internal object SpeechModels {
@@ -28,7 +27,7 @@ internal object SpeechModels {
 
     fun directory(context: Context, model: SpeechModel): File = File(root(context), model.id)
 
-    fun vadFile(context: Context): File = File(root(context), GeneratedSherpaCatalog.vad.name)
+    fun vadFile(context: Context): File = File(root(context), SherpaPresets.vadName)
 
     /** Returns the explicit selection only if the model and its dependencies are installed. */
     fun selectedModel(context: Context): SpeechModel? = try {
@@ -43,22 +42,23 @@ internal object SpeechModels {
         } catch (_: NoSuchFileException) {
             return null
         }
-        return GeneratedSherpaCatalog.models.firstOrNull { it.id == id && isInstalled(context, it) }
+        return SherpaPresets.models.firstOrNull { it.id == id && isInstalled(context, it) }
     }
 
     fun isInstalled(context: Context, model: SpeechModel): Boolean =
-        hasModelFiles(directory(context, model), model) &&
-            (model.streaming || hasAsset(vadFile(context), GeneratedSherpaCatalog.vad))
+        hasModelFiles(directory(context, model), model) && (model.streaming || hasVad(context))
 
-    // Hashes are checked at install; the IME only needs this cheap completeness check.
+    // Assets are verified before atomic publication; the IME only checks local completeness.
     private fun hasModelFiles(directory: File, model: SpeechModel): Boolean =
         directory.isDirectory && model.files.all { path ->
             val file = File(directory, path)
             file.isFile || (file.isDirectory && file.list()?.isNotEmpty() == true)
-        } && model.extras.all { hasAsset(File(directory, it.name), it) }
+        }
 
-    private fun hasAsset(file: File, asset: SherpaAsset): Boolean =
-        file.isFile && file.length() == asset.sizeBytes
+    private fun hasVad(context: Context): Boolean {
+        val file = vadFile(context)
+        return file.isFile && file.length() > 0
+    }
 
     fun select(context: Context, model: SpeechModel, onlyIfNoneActive: Boolean = false) {
         if (onlyIfNoneActive && readSelection(context) != null) return
@@ -88,12 +88,10 @@ internal object SpeechModels {
             throw IOException("Cannot create model staging directory")
         }
         try {
-            val archive = SherpaAsset("${model.id}.tar.bz2", model.sizeBytes, model.sha256)
-            val vad = GeneratedSherpaCatalog.vad
-            val vadDestination = vadFile(context)
-            val needsVad = !model.streaming && !hasAsset(vadDestination, vad)
-            val total = archive.sizeBytes + model.extras.sumOf { it.sizeBytes } +
-                (if (needsVad) vad.sizeBytes else 0L)
+            val needsVad = !model.streaming && !hasVad(context)
+            val stagedVad = File(staging, "vad.onnx")
+            if (needsVad) downloadAsset(SherpaPresets.vadName, stagedVad)
+
             var lastProgress: ModelInstallProgress? = null
             fun report(phase: ModelInstallPhase, percent: Int) {
                 if (lastProgress?.phase == phase && lastProgress?.percent == percent) return
@@ -102,31 +100,22 @@ internal object SpeechModels {
                 onProgress(progress)
             }
 
-            var completed = 0L
-            fun download(asset: SherpaAsset, destination: File) {
-                downloadAsset(asset, destination) { bytes ->
-                    val percent = (100 * (completed + bytes) / total).toInt()
-                    report(ModelInstallPhase.DOWNLOAD, percent.coerceAtMost(99))
-                }
-                completed += asset.sizeBytes
+            val archiveFile = File(staging, "archive.tar.bz2")
+            downloadAsset("${model.id}.tar.bz2", archiveFile) { percent ->
+                report(ModelInstallPhase.DOWNLOAD, percent)
             }
 
-            val archiveFile = File(staging, "archive.tar.bz2")
-            download(archive, archiveFile)
-            for (extra in model.extras) download(extra, File(payload, extra.name))
-            val stagedVad = File(staging, "vad.onnx")
-            if (needsVad) download(vad, stagedVad)
-
-            // Work here is local: unpack the already verified archive, then publish.
+            // Unpacking can use the actual archive size even if the server didn't send one.
+            val archiveSize = archiveFile.length()
             report(ModelInstallPhase.UNPACK, 0)
             extractModel(archiveFile, payload, model) { compressedBytes ->
-                val percent = (100 * compressedBytes / archive.sizeBytes).toInt()
+                val percent = (100 * compressedBytes / archiveSize).toInt()
                 report(ModelInstallPhase.UNPACK, percent.coerceAtMost(99))
             }
             if (!hasModelFiles(payload, model)) throw IOException("Incomplete model archive")
             report(ModelInstallPhase.UNPACK, 100)
 
-            if (needsVad) Files.move(stagedVad.toPath(), vadDestination.toPath(), ATOMIC_MOVE)
+            if (needsVad) Files.move(stagedVad.toPath(), vadFile(context).toPath(), ATOMIC_MOVE)
             val destination = directory(context, model)
             if (!destination.deleteRecursively()) {
                 throw IOException("Cannot replace incomplete model")
@@ -193,11 +182,11 @@ internal object SpeechModels {
         return components.drop(1).joinToString("/")
     }
 
-    private fun downloadAsset(asset: SherpaAsset, destination: File, onBytes: (Long) -> Unit) {
+    private fun downloadAsset(name: String, destination: File, onPercent: (Int) -> Unit = {}) {
         val url = URI(
             "https",
             "github.com",
-            "/k2-fsa/sherpa-onnx/releases/download/asr-models/${asset.name}",
+            "/k2-fsa/sherpa-onnx/releases/download/asr-models/$name",
             null
         ).toURL()
         val connection = url.openConnection() as HttpsURLConnection
@@ -205,11 +194,12 @@ internal object SpeechModels {
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             connection.instanceFollowRedirects = true
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IOException("Model file request failed: HTTP ${connection.responseCode}")
+            val status = connection.responseCode
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw IOException("Model request failed: HTTP $status")
             }
 
-            val digest = asset.sha256?.let { MessageDigest.getInstance("SHA-256") }
+            val length = connection.contentLengthLong
             connection.inputStream.use { input ->
                 writeNewFile(destination) { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -218,21 +208,16 @@ internal object SpeechModels {
                         val count = input.read(buffer)
                         if (count < 0) break
                         written += count
-                        if (written > asset.sizeBytes) {
-                            throw IOException("Oversize model file: ${asset.name}")
+                        if (length >= 0 && written > length) {
+                            throw IOException("Oversize model file: $name")
                         }
                         output.write(buffer, 0, count)
-                        digest?.update(buffer, 0, count)
-                        onBytes(written)
-                    }
-                    if (written != asset.sizeBytes) {
-                        throw IOException("Truncated model file: ${asset.name}")
-                    }
-                    if (digest != null) {
-                        val sha256 = HexFormat.of().formatHex(digest.digest())
-                        if (!sha256.equals(asset.sha256, ignoreCase = true)) {
-                            throw IOException("Model checksum mismatch: ${asset.name}")
+                        if (length > 0) {
+                            onPercent((100 * written / length).toInt().coerceAtMost(99))
                         }
+                    }
+                    if (written == 0L || (length >= 0 && written != length)) {
+                        throw IOException("Empty or truncated model file: $name")
                     }
                 }
             }

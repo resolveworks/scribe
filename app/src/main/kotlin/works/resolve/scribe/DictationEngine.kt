@@ -14,7 +14,6 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
-import com.k2fsa.sherpa.onnx.getVadModelConfig
 import java.util.concurrent.LinkedBlockingQueue
 import works.resolve.scribe.ime.AudioLevels
 
@@ -45,8 +44,9 @@ internal class DictationEngine(
         val directory = SpeechModels.directory(context, model)
         backend = when (val config = model.config(directory)) {
             is SherpaConfig.Online -> Backend.Online(config.value)
+
             is SherpaConfig.Offline -> {
-                val vadConfig = checkNotNull(getVadModelConfig(0))
+                val vadConfig = SherpaPresets.sileroVad()
                 vadConfig.sileroVadModelConfig.model = SpeechModels.vadFile(context).absolutePath
                 Backend.Offline(config.value, vadConfig)
             }
@@ -265,7 +265,9 @@ internal class DictationEngine(
 
     private class Session(val id: Long, val backend: Backend) {
         @Volatile var record = true
+
         @Volatile var drain = true
+
         // A whole-segment decode can stall consumption longer than one streaming step.
         private val chunks =
             if (backend is Backend.Offline) OFFLINE_QUEUE_CHUNKS else ONLINE_QUEUE_CHUNKS
