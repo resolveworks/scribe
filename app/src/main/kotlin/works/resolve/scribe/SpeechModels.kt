@@ -18,6 +18,10 @@ import org.apache.commons.compress.archivers.tar.TarConstants.LF_NORMAL
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_OLDNORM
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 
+internal enum class ModelInstallPhase { DOWNLOAD, UNPACK }
+
+internal data class ModelInstallProgress(val phase: ModelInstallPhase, val percent: Int)
+
 /** Blocking store. Setup serializes all writes; the IME can read concurrently. */
 internal object SpeechModels {
     private fun root(context: Context): File = File(context.noBackupFilesDir, "speech-models")
@@ -74,7 +78,7 @@ internal object SpeechModels {
         }
     }
 
-    fun install(context: Context, model: SpeechModel, onProgress: (Int) -> Unit) {
+    fun install(context: Context, model: SpeechModel, onProgress: (ModelInstallProgress) -> Unit) {
         if (isInstalled(context, model)) return
 
         val staging = File(root(context), ".staging")
@@ -90,11 +94,19 @@ internal object SpeechModels {
             val needsVad = !model.streaming && !hasAsset(vadDestination, vad)
             val total = archive.sizeBytes + model.extras.sumOf { it.sizeBytes } +
                 (if (needsVad) vad.sizeBytes else 0L)
+            var lastProgress: ModelInstallProgress? = null
+            fun report(phase: ModelInstallPhase, percent: Int) {
+                if (lastProgress?.phase == phase && lastProgress?.percent == percent) return
+                val progress = ModelInstallProgress(phase, percent)
+                lastProgress = progress
+                onProgress(progress)
+            }
+
             var completed = 0L
             fun download(asset: SherpaAsset, destination: File) {
                 downloadAsset(asset, destination) { bytes ->
                     val percent = (100 * (completed + bytes) / total).toInt()
-                    onProgress(percent.coerceAtMost(99))
+                    report(ModelInstallPhase.DOWNLOAD, percent.coerceAtMost(99))
                 }
                 completed += asset.sizeBytes
             }
@@ -106,9 +118,13 @@ internal object SpeechModels {
             if (needsVad) download(vad, stagedVad)
 
             // Work here is local: unpack the already verified archive, then publish.
-            onProgress(100)
-            extractModel(archiveFile, payload, model)
+            report(ModelInstallPhase.UNPACK, 0)
+            extractModel(archiveFile, payload, model) { compressedBytes ->
+                val percent = (100 * compressedBytes / archive.sizeBytes).toInt()
+                report(ModelInstallPhase.UNPACK, percent.coerceAtMost(99))
+            }
             if (!hasModelFiles(payload, model)) throw IOException("Incomplete model archive")
+            report(ModelInstallPhase.UNPACK, 100)
 
             if (needsVad) Files.move(stagedVad.toPath(), vadDestination.toPath(), ATOMIC_MOVE)
             val destination = directory(context, model)
@@ -122,10 +138,23 @@ internal object SpeechModels {
         }
     }
 
-    private fun extractModel(archive: File, payload: File, model: SpeechModel) {
+    internal fun extractModel(
+        archive: File,
+        payload: File,
+        model: SpeechModel,
+        onCompressedBytes: (Long) -> Unit
+    ) {
         val requiredPaths = model.files.map { it.trimEnd('/') }
         archive.inputStream().buffered().use { input ->
-            BZip2CompressorInputStream(input).use { bzip2 ->
+            // Measure decoder consumption, not disk read-ahead. Report on reads below the tar
+            // parser so progress advances even while it discards entries we don't keep.
+            val decoder = object : BZip2CompressorInputStream(input) {
+                override fun read(): Int = super.read().also { onCompressedBytes(compressedCount) }
+
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                    super.read(bytes, offset, length).also { onCompressedBytes(compressedCount) }
+            }
+            decoder.use { bzip2 ->
                 TarArchiveInputStream(bzip2).use { tar ->
                     while (true) {
                         val entry = tar.nextEntry ?: break

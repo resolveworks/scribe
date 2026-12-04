@@ -10,8 +10,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class ModelSetupError { DOWNLOAD, SELECTION }
 
-/** Null means selection only; 100 means the download is verified and being installed. */
-internal data class ModelSetupOperation(val model: SpeechModel, val downloadPercent: Int?)
+/** A null installProgress means selection only. */
+internal data class ModelSetupOperation(
+    val model: SpeechModel,
+    val installProgress: ModelInstallProgress?
+)
 
 internal data class ModelSetupState(
     val loading: Boolean = true,
@@ -52,8 +55,9 @@ internal object ModelSetup {
         if (download == installed) return
 
         val errors = current.errors - model
+        val progress = if (download) ModelInstallProgress(ModelInstallPhase.DOWNLOAD, 0) else null
         mutableState.value = current.copy(
-            operation = ModelSetupOperation(model, if (download) 0 else null),
+            operation = ModelSetupOperation(model, progress),
             errors = errors
         )
         val appContext = context.applicationContext
@@ -71,12 +75,9 @@ internal object ModelSetup {
     ): ModelSetupError? {
         if (download) {
             try {
-                SpeechModels.install(context, model) { percent ->
-                    val current = mutableState.value
-                    if (current.operation?.downloadPercent != percent) {
-                        val operation = ModelSetupOperation(model, percent)
-                        mutableState.value = current.copy(operation = operation)
-                    }
+                SpeechModels.install(context, model) { progress ->
+                    val operation = ModelSetupOperation(model, progress)
+                    mutableState.value = mutableState.value.copy(operation = operation)
                 }
             } catch (_: IOException) {
                 return ModelSetupError.DOWNLOAD

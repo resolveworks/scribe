@@ -19,7 +19,8 @@
     <string name="setup_model_size">Download: about %1$d MB</string>
     <string name="setup_model_not_downloaded">Not downloaded</string>
     <string name="setup_model_downloading">Downloading… %1$d%%</string>
-    <string name="setup_model_installing">Installing…</string>
+    <string name="setup_model_unpacking">Unpacking model… %1$d%%</string>
+    <string name="setup_model_finalizing">Finishing installation…</string>
     <string name="setup_model_downloaded">Downloaded</string>
     <string name="setup_model_active">Downloaded · Active</string>
     <string name="setup_model_activating">Downloaded · Activating…</string>

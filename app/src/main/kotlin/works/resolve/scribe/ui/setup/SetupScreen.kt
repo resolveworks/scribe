@@ -34,6 +34,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import works.resolve.scribe.GeneratedSherpaCatalog
+import works.resolve.scribe.ModelInstallPhase
+import works.resolve.scribe.ModelInstallProgress
 import works.resolve.scribe.ModelSetupError
 import works.resolve.scribe.ModelSetupOperation
 import works.resolve.scribe.ModelSetupState
@@ -181,15 +183,24 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
     val installed = model in models.installed
     val active = models.active == model
     val operation = models.operation?.takeIf { it.model == model }
-    val progress = operation?.downloadPercent
+    val progress = operation?.installProgress
     val actionLabel = if (installed) R.string.setup_use_model else R.string.setup_download_model
     val status = when {
         models.loading -> stringResource(R.string.setup_models_loading)
-        progress == 100 -> stringResource(R.string.setup_model_installing)
-        progress != null -> stringResource(R.string.setup_model_downloading, progress)
+
+        progress?.phase == ModelInstallPhase.DOWNLOAD ->
+            stringResource(R.string.setup_model_downloading, progress.percent)
+
+        progress?.percent == 100 -> stringResource(R.string.setup_model_finalizing)
+
+        progress != null -> stringResource(R.string.setup_model_unpacking, progress.percent)
+
         operation != null -> stringResource(R.string.setup_model_activating)
+
         active -> stringResource(R.string.setup_model_active)
+
         installed -> stringResource(R.string.setup_model_downloaded)
+
         else -> stringResource(R.string.setup_model_not_downloaded)
     }
     val error = when (models.errors[model]) {
@@ -223,14 +234,12 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
         }
     )
     if (progress != null) {
-        val modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-        if (progress == 100) {
-            LinearProgressIndicator(modifier = modifier)
-        } else {
-            LinearProgressIndicator(progress = { progress / 100f }, modifier = modifier)
-        }
+        LinearProgressIndicator(
+            progress = { progress.percent / 100f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        )
     }
 }
 
@@ -266,7 +275,7 @@ private fun SetupStep(headline: String, status: String, @DrawableRes iconRes: In
 @Composable
 private fun SetupScreenPreview() {
     val active = GeneratedSherpaCatalog.models.firstOrNull()
-    val downloading = GeneratedSherpaCatalog.models.getOrNull(1)
+    val unpacking = GeneratedSherpaCatalog.models.getOrNull(1)
     ScribeTheme {
         SetupScreen(
             imeEnabled = true,
@@ -275,7 +284,9 @@ private fun SetupScreenPreview() {
                 loading = false,
                 installed = setOfNotNull(active),
                 active = active,
-                operation = downloading?.let { ModelSetupOperation(it, 40) }
+                operation = unpacking?.let {
+                    ModelSetupOperation(it, ModelInstallProgress(ModelInstallPhase.UNPACK, 40))
+                }
             ),
             onOpenImeSettings = {},
             onRequestMicPermission = {},
