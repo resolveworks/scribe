@@ -1,8 +1,5 @@
 package works.resolve.scribe
 
-import ai.moonshine.voice.Transcriber
-import ai.moonshine.voice.TranscriptEvent
-import ai.moonshine.voice.TranscriptLine
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
@@ -10,247 +7,201 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import works.resolve.scribe.ime.AudioLevels
 
 /**
- * Live microphone dictation on the base [Transcriber] — our own capture loop
- * replacing [ai.moonshine.voice.MicTranscriber], whose close() joins its
- * decode thread with a 1s timeout (upstream #223): a native decode that
- * outlasts the join frees the transcriber mid-decode and crashes.
- *
- * It is also a producer/consumer split: a capture thread that only reads PCM
- * and a processing thread that owns every Moonshine call. Reading the mic and
- * transcribing it are serialized only through a lossless unbounded queue, so
- * a slow inference pass can never stall the mic (and its levels) and never
- * drops audio either — the queue absorbs the burst and inference batches it.
- *
- * Thread model (the #223 fix — native calls are NEVER concurrent):
- *
- *  - `load()` and `close()` (the model-level native calls) run on the
- *    caller's serialized worker. `load()` is idempotent: repeated keyboard
- *    openings reuse the loaded model instead of leaking native copies.
- *  - Every stream call — `start()`, `addAudio()`, `stop()` on the
- *    Transcriber's default stream — happens ONLY on the single processing
- *    thread of the current session.
- *  - `stop()`/`close()` stop and join the capture thread first (so no more
- *    audio arrives), then join the processing thread with NO timeout, so its
- *    trailing `Transcriber.stop()` (which flushes the final line) completes
- *    before `close()` can free the model. No bounded-join heuristic.
- *
- * Blocking: `load()` reads the cached model (setup owns downloads), `stop()`
- * waits for one ~32ms read plus the drain/flush, `close()` does `stop()` plus
- * the native teardown. Keep all of them off the main thread.
- *
- * All callbacks ([onText], [onLine], [onError], [onLevel]) are delivered on
- * the main thread; the transcriber emits events inline from the processing
- * thread, so every dispatch is posted.
+ * One loaded Sherpa recognizer and at most one microphone session. The caller's
+ * serialized worker owns load/start/stop/close. During a session the decoder
+ * thread alone calls Sherpa, and stop joins it before any model-level call.
+ * Events carry the session ID and are delivered on the main thread.
  */
 internal class DictationEngine(
     private val context: Context,
-    // changing partial
-    private val onText: (String) -> Unit,
-    // finished line
-    private val onLine: (TranscriptLine) -> Unit,
-    private val onError: () -> Unit,
-    // 0..1 live loudness
-    private val onLevel: (Float) -> Unit
+    private val onReady: (Long) -> Unit,
+    private val onPartial: (Long, String) -> Unit,
+    private val onFinal: (Long, String) -> Unit,
+    private val onError: (Long) -> Unit,
+    private val onLevel: (Long, Float) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private var loadedModel: SpeechModel? = null
+    private var recognizer: OnlineRecognizer? = null
+    private var session: Session? = null
 
-    private val transcriber = Transcriber().apply {
-        addListener { event ->
-            when (event) {
-                is TranscriptEvent.LineTextChanged ->
-                    main.post { onText(event.line.text.orEmpty()) }
+    fun load(model: SpeechModel) {
+        check(session == null)
+        if (loadedModel == model) return
 
-                is TranscriptEvent.LineCompleted ->
-                    main.post { onLine(event.line) }
+        releaseRecognizer()
+        val directory = SpeechModels.directory(context, model)
+        fun path(file: String) = File(directory, file).absolutePath
 
-                else -> Unit
-            }
-        }
+        recognizer = OnlineRecognizer(
+            config = OnlineRecognizerConfig(
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = path(model.encoder),
+                        decoder = path(model.decoder),
+                        joiner = path(model.joiner)
+                    ),
+                    tokens = path(model.tokens),
+                    modelType = model.modelType
+                )
+            )
+        )
+        loadedModel = model
     }
 
-    /** Cleared to end a session; read by both threads after each step. */
-    @Volatile private var running = false
-
-    /** Owned by the worker thread that runs start()/stop()/close(). */
-    private var sessionThreads: Pair<Thread, Thread>? = null
-
-    /**
-     * Loads the model from the cache directory (setup owns downloads; the
-     * service only starts dictation after checking presence). Idempotent: a
-     * no-op once loaded, so repeated keyboard openings reuse the model.
-     * Blocking (file I/O, native); call on the worker. Throws on failure.
-     */
-    fun load() {
-        if (transcriber.isLoaded) return
-        val directory = MoonshineModel.directory(context)
-        transcriber.loadFromFiles(directory.absolutePath, MoonshineModel.arch)
+    fun start(id: Long) {
+        check(session == null)
+        val started = Session(id, checkNotNull(recognizer))
+        started.decoder = Thread({ decode(started) }, "scribe-sherpa-decode")
+        started.capture = Thread({ capture(started) }, "scribe-mic-capture")
+        session = started
+        started.decoder.start()
+        started.capture.start()
     }
 
-    /**
-     * Starts a session: a capture thread that owns only the AudioRecord, and
-     * a processing thread that owns every stream call on the default stream.
-     * Blocking only for thread creation. Callable again after [stop] (fresh
-     * threads, fresh stream). Call on the worker, after [load]. The session
-     * check is the one guard that matters: a double start would put two
-     * threads on native stream calls at once.
-     */
-    fun start() {
-        check(sessionThreads == null) { "previous session not stopped" }
-        running = true
-        val queue = LinkedBlockingQueue<FloatArray>()
-        val processing = Thread({ processingLoop(queue) }, "scribe-moonshine").apply {
-            isDaemon = true
-            start()
-        }
-        val capture = Thread({ captureLoop(queue) }, "scribe-mic-capture").apply {
-            isDaemon = true
-            start()
-        }
-        sessionThreads = capture to processing
+    fun stop(keepTrailingText: Boolean) {
+        val stopping = session ?: return
+        if (!keepTrailingText) stopping.drain = false
+        stopping.record = false
+        stopping.capture.join()
+        stopping.decoder.join()
+        session = null
     }
 
-    /**
-     * Ends the session. Blocking: joins the capture thread with no timeout
-     * (the loop self-terminates within one ~32ms read and enqueues the
-     * end-of-stream marker), then joins the processing thread with no
-     * timeout — its trailing `Transcriber.stop()` flushes the final line
-     * before this returns. Safe no-op when idle.
-     */
-    fun stop() {
-        val threads = sessionThreads ?: return
-        running = false
-        val (capture, processing) = threads
-        capture.join()
-        processing.join()
-        sessionThreads = null
-    }
-
-    /**
-     * [stop] plus native teardown of the model. Terminal; callers drop
-     * their reference afterwards. Idempotent by construction — stop() is a
-     * no-op when idle and Transcriber.close() guards its own handle.
-     */
     fun close() {
-        stop()
-        transcriber.close()
+        stop(keepTrailingText = false)
+        releaseRecognizer()
     }
 
-    // -- Capture -------------------------------------------------------------
+    private fun releaseRecognizer() {
+        val releasing = recognizer
+        recognizer = null
+        loadedModel = null
+        releasing?.release()
+    }
 
-    /**
-     * The capture thread owns the AudioRecord and nothing else. It reads
-     * small (~32ms) chunks so [onLevel] stays live even while inference
-     * batches behind it, computes the level from the fresh PCM, and enqueues
-     * the chunk for the processing thread. Whatever way it exits — normal
-     * stop, init or read failure — it enqueues the end-of-stream marker
-     * after its last audio, so the processing thread always terminates.
-     */
-    // The service only starts dictation after RECORD_AUDIO is granted, and
-    // any capture failure routes to onError instead of crashing.
+    private fun fail(session: Session) {
+        session.drain = false
+        session.record = false
+        main.post { onError(session.id) }
+    }
+
+    // The service checks permission before starting; revocation routes to onError.
     @SuppressLint("MissingPermission")
-    private fun captureLoop(queue: LinkedBlockingQueue<FloatArray>) {
+    private fun capture(session: Session) {
         var recorder: AudioRecord? = null
-        var recordingStarted = false
         try {
+            if (!session.record) return
             val minBytes = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
-            val bufferBytes = maxOf(minBytes, MIN_BUFFER_BYTES)
             recorder = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
                 CHANNEL,
                 ENCODING,
-                bufferBytes
-            ).also { check(it.state == AudioRecord.STATE_INITIALIZED) }
-
+                maxOf(minBytes, MIN_BUFFER_BYTES)
+            )
+            check(recorder.state == AudioRecord.STATE_INITIALIZED)
+            if (!session.record) return
             recorder.startRecording()
-            recordingStarted = true
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            main.post { onReady(session.id) }
+
             val samples = ShortArray(READ_SAMPLES)
-            while (running) {
-                val read = recorder.read(samples, 0, READ_SAMPLES)
-                if (read <= 0) {
-                    // A dead read is a capture failure, not a quiet exit —
-                    // otherwise the service stays LISTENING with no audio.
-                    main.post(onError)
-                    break
-                }
+            while (session.record) {
+                val read = recorder.read(samples, 0, samples.size)
+                check(read > 0) { "Microphone read failed" }
+                // Bound lag instead of keeping an ever-growing audio backlog.
+                // This producer reserves the last slot for the end marker.
+                check(session.audio.remainingCapacity() > 1) { "Recognition fell behind" }
+                session.audio.add(FloatArray(read) { samples[it] / 32768f })
                 val chunk = if (read == samples.size) samples else samples.copyOf(read)
                 val level = AudioLevels.magnitudeOf(AudioLevels.rms(chunk))
-                val floats = FloatArray(read) { chunk[it] / 32768f }
-                // Levels come from the fresh PCM, not the backlog, so the
-                // meter tracks the voice even when inference is batching.
-                main.post { onLevel(level) }
-                // Lossless: the queue is unbounded, so inference lag slows
-                // nothing on the mic side and drops no audio.
-                queue.offer(floats)
+                main.post { onLevel(session.id, level) }
             }
         } catch (_: Exception) {
-            main.post(onError)
+            if (session.record) fail(session)
         } finally {
-            if (recordingStarted) recorder?.stop()
-            recorder?.release()
-            // FIFO marker after the last captured audio; the unbounded queue
-            // makes add() non-blocking.
-            queue.add(END_OF_STREAM)
+            try {
+                recorder?.release()
+            } finally {
+                session.audio.add(END_OF_STREAM)
+            }
         }
     }
 
-    // -- Processing ----------------------------------------------------------
-
-    /**
-     * The processing thread owns every Moonshine stream call for the
-     * session. It drains queued chunks in batches (one `addAudio` per drain)
-     * and, on the end-of-stream marker, flushes the final line via
-     * `Transcriber.stop()` — all before stop()'s join() can return.
-     */
-    private fun processingLoop(queue: LinkedBlockingQueue<FloatArray>) {
-        var streamStarted = false
+    private fun decode(session: Session) {
+        val recognizer = session.recognizer
         try {
-            transcriber.start()
-            streamStarted = true
-            val batch = ArrayList<FloatArray>()
-            while (true) {
-                batch.add(queue.take())
-                queue.drainTo(batch)
-                // Capture is the only producer and enqueues EOS last, so if
-                // this batch contains it, it can only be the final element.
-                val endOfStream = batch.last() === END_OF_STREAM
-                if (endOfStream) batch.removeAt(batch.lastIndex)
-                val samples = batch.sumOf { it.size }
-                if (samples > 0) {
-                    val audio = FloatArray(samples)
-                    var offset = 0
-                    for (c in batch) {
-                        System.arraycopy(c, 0, audio, offset, c.size)
-                        offset += c.size
+            recognizer.createStream().use { stream ->
+                var lastPartial = ""
+                var audioSinceReset = false
+                while (session.drain) {
+                    val audio = session.audio.take()
+                    if (!session.drain || audio === END_OF_STREAM) break
+                    stream.acceptWaveform(audio, SAMPLE_RATE)
+                    audioSinceReset = true
+                    if (!recognizer.isReady(stream)) continue
+
+                    decodeReady(recognizer, stream)
+                    val text = recognizer.getResult(stream).text.trim()
+                    if (recognizer.isEndpoint(stream)) {
+                        if (text.isNotEmpty() || lastPartial.isNotEmpty()) {
+                            main.post { onFinal(session.id, text) }
+                        }
+                        recognizer.reset(stream)
+                        lastPartial = ""
+                        audioSinceReset = false
+                    } else if (text != lastPartial) {
+                        main.post { onPartial(session.id, text) }
+                        lastPartial = text
                     }
-                    transcriber.addAudio(audio, SAMPLE_RATE)
                 }
-                batch.clear()
-                if (endOfStream) break
+                if (session.drain && audioSinceReset) {
+                    // inputFinished alone doesn't supply the last encoder chunk's right context.
+                    stream.acceptWaveform(FloatArray(TAIL_SAMPLES), SAMPLE_RATE)
+                    stream.inputFinished()
+                    decodeReady(recognizer, stream)
+                    val text = recognizer.getResult(stream).text.trim()
+                    if (text.isNotEmpty() || lastPartial.isNotEmpty()) {
+                        main.post { onFinal(session.id, text) }
+                    }
+                }
             }
         } catch (_: Exception) {
-            // End capture promptly: its next ~32ms read exits the loop (and
-            // enqueues EOS), rather than queueing audio nobody will use.
-            running = false
-            main.post(onError)
-        } finally {
-            // Flush the trailing final line before stop()'s join returns.
-            if (streamStarted) transcriber.stop()
+            if (session.drain) fail(session)
         }
+    }
+
+    private fun decodeReady(recognizer: OnlineRecognizer, stream: OnlineStream) {
+        while (recognizer.isReady(stream)) recognizer.decode(stream)
+    }
+
+    private class Session(val id: Long, val recognizer: OnlineRecognizer) {
+        @Volatile var record = true
+        @Volatile var drain = true
+        val audio = LinkedBlockingQueue<FloatArray>(QUEUE_CHUNKS + 1)
+        lateinit var capture: Thread
+        lateinit var decoder: Thread
     }
 
     private companion object {
         const val SAMPLE_RATE = 16000
         const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
         const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
-        const val READ_SAMPLES = 512 // ~32ms at 16kHz
+        const val READ_SAMPLES = 512 // ~32 ms at 16 kHz
         const val MIN_BUFFER_BYTES = 2048
-
-        /** Marks the end of the stream; its empty size means "no audio". */
+        const val QUEUE_CHUNKS = 96 // ~3 s of input, plus the end marker
+        const val TAIL_SAMPLES = SAMPLE_RATE * 12 / 10 // 1.2 s of synthetic silence
         val END_OF_STREAM = FloatArray(0)
     }
 }

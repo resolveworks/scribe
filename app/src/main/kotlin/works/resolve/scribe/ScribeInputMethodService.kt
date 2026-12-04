@@ -1,6 +1,5 @@
 package works.resolve.scribe
 
-import ai.moonshine.voice.TranscriptLine
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -43,23 +42,8 @@ private const val WORD_WINDOW_CHARS = 256
 private const val WORD_WINDOW_MAX_CHARS = 4096
 
 /**
- * Scribe voice IME. The engine is always listening while the keyboard is
- * shown: [syncDictation] reconciles [listeningWanted] with the facts
- * whenever one of them changes (view shown or hidden, model presence), so
- * recognition starts on its own once the model is ready — announced by a
- * one-shot haptic — and stops when the keyboard hides. The mic button is a
- * status and retry control, not a toggle; [dictationState] is the one state
- * that both the engine logic and the input view live by.
- *
- * Moonshine usage follows a single-native-access discipline: the blocking
- * [DictationEngine.load] (idempotent) / [DictationEngine.stop] /
- * [DictationEngine.close] run on one serialized background executor, while
- * every stream call happens on the engine's single processing thread, which
- * stop()/close() join without timeout after the capture thread —
- * making the upstream close-during-decode crash (#223) structurally
- * impossible. `onText` is treated as a changing partial (composing text),
- * `onLine` as a finished line (committed text), and the model stays loaded
- * and reusable while the service lives.
+ * Starts a Sherpa session while the input view is shown. Each session belongs
+ * to one editor; results from a stopped session can't spill into the next one.
  */
 class ScribeInputMethodService :
     InputMethodService(),
@@ -69,20 +53,20 @@ class ScribeInputMethodService :
     private val main = Handler(Looper.getMainLooper())
     private lateinit var worker: ExecutorService
 
-    private var engine: DictationEngine? = null
+    private lateinit var engine: DictationEngine
+    private var destroyed = false
+    private var inputViewActive = false
 
-    /** Set in [onDestroy]; all Moonshine callbacks are gated on it. */
-    @Volatile private var destroyed = false
+    private class EditorSession(val id: Long, val connection: InputConnection)
 
-    /** Dictation status; main-thread only, rendered directly by the input view. */
+    /** The worker checks this before starting capture after a blocking model load. */
+    @Volatile private var activeSession: EditorSession? = null
+
+    /** A hidden keyboard may flush into the same editor until the next input/view starts. */
+    private var finishingSession: EditorSession? = null
+    private var nextSessionId = 0L
+
     private var dictationState by mutableStateOf(DictationState.IDLE)
-
-    /**
-     * What the engine should be doing: true while the keyboard is shown and
-     * the prerequisites hold. Written on the main thread, read on the worker
-     * to decide whether an in-flight start may still call `start()`.
-     */
-    @Volatile private var listeningWanted = false
 
     /** Live mic loudness 0..1; main-thread only, rendered by the input view. */
     private var micLevel by mutableStateOf(0f)
@@ -103,10 +87,7 @@ class ScribeInputMethodService :
     /** Cursor position after our last ledger edit; null when unknown. */
     private var expectedCursor: Int? = null
 
-    /** Null until the first async cache check; false re-checks, so a model downloaded in setup mid-process is picked up. */
-    private var modelPresent: Boolean? = null
-
-    /** True once setup has been pushed over the host app; a prerequisite still missing after that returns the user to their previous keyboard. */
+    /** If setup didn't fix the prerequisites, return to the previous keyboard next time. */
     private var setupPromptShown = false
 
     // ComposeView needs owners when it is hosted outside an Activity or
@@ -129,8 +110,9 @@ class ScribeInputMethodService :
         worker = Executors.newSingleThreadExecutor()
         engine = DictationEngine(
             context = this,
-            onText = ::onPartialText,
-            onLine = ::onFinalLine,
+            onReady = ::onEngineReady,
+            onPartial = ::onPartialText,
+            onFinal = ::onFinalLine,
             onError = ::onEngineError,
             onLevel = ::onMicLevel
         )
@@ -138,11 +120,8 @@ class ScribeInputMethodService :
 
     override fun onDestroy() {
         destroyed = true
-        val e = engine
-        engine = null
-        // close() joins the capture thread unbounded before native teardown;
-        // keep it off the main thread, serialized after any in-flight work.
-        worker.execute { runCatching { e?.close() } }
+        stopDictation(keepTrailingText = false)
+        worker.execute { engine.close() }
         worker.shutdown()
         inputComposeView?.disposeComposition()
         inputComposeView = null
@@ -186,64 +165,48 @@ class ScribeInputMethodService :
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
-        // A new (or restarted) field no longer matches anything we recorded.
+        stopDictation(keepTrailingText = false)
         forgetLedger()
-        partialActive = false
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        when {
-            // The model may have been downloaded in setup since the last look.
-            modelPresent != true -> checkModelPresence()
-
-            !micPermissionGranted() -> handlePrerequisitesMissing()
-
-            else -> syncDictation()
-        }
+        inputViewActive = true
+        startDictation()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        stopDictation()
-        super.onFinishInputView(finishingInput)
-        // Deliberately no switch-back to the previous keyboard here: this
-        // callback also fires when the system aborts a show mid-transition
-        // (racing keyboard switches), and switching from there bounces the
-        // user away instead of letting the system retry showing this IME.
-        // The back button owns the return.
+        inputViewActive = false
+        // Don't call the default finishComposingText here: Sherpa may replace
+        // the partial with a true final, and otherwise we discard it.
+        stopDictation(keepTrailingText = !finishingInput)
+    }
+
+    override fun onFinishInput() {
+        inputViewActive = false
+        stopDictation(keepTrailingText = false)
+        super.onFinishInput()
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
-        syncDictation()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        if (inputViewActive) {
+            inputViewActive = false
+            stopDictation(keepTrailingText = true)
+        }
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
     }
 
     // -- Prerequisites --------------------------------------------------------
 
-    /** Both facts dictation needs: the model cached and the mic permitted. */
-    private fun prerequisitesMet(): Boolean = modelPresent == true && micPermissionGranted()
-
-    /** The IME never requests the permission itself — setup owns requests, so the SDK dialog can't pop over the host app. */
+    /** The IME never requests microphone permission itself. */
     private fun micPermissionGranted(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-    /** Re-checks the model cache off-thread; setup may have downloaded it since the last look. */
-    private fun checkModelPresence() {
-        worker.execute {
-            val present = MoonshineModel.isDownloaded(this)
-            main.post {
-                if (destroyed) return@post
-                modelPresent = present
-                if (prerequisitesMet()) syncDictation() else handlePrerequisitesMissing()
-            }
-        }
-    }
 
     /**
      * A setup-fixable prerequisite (model or microphone permission) is
@@ -269,139 +232,131 @@ class ScribeInputMethodService :
 
     // -- Dictation -----------------------------------------------------------
 
-    /**
-     * The mic button's only actions: open setup when a prerequisite is
-     * missing, and retry after a failure (or nudge a start that auto-start
-     * missed). While listening the control is disabled — there is no stop.
-     */
-    private fun onMicClicked() {
-        if (modelPresent == null) return // presence check still running
-        if (!prerequisitesMet()) openSetupScreen() else startDictation()
-    }
+    private fun onMicClicked() = startDictation(fromMic = true)
 
-    /**
-     * Reconciles the engine with the facts whenever one changes (view shown
-     * or hidden, model presence). A FAILED start is left for the user to
-     * retry via the mic button; hiding the keyboard resets it, so the next
-     * show is a fresh attempt.
-     */
-    private fun syncDictation() {
-        val wanted = isInputViewShown && prerequisitesMet()
-        if (wanted == listeningWanted) return
-        if (wanted) startDictation() else stopDictation()
-    }
-
-    /**
-     * Starts recognition: the one slow `load()` plus `start()`, serialized on
-     * the worker. If the keyboard hides while the job is in flight,
-     * [listeningWanted] is false by the time it checks, so `start()` is never
-     * called after a hide — and the stop queued behind it finishes any
-     * cleanup.
-     */
-    private fun startDictation() {
-        if (currentInputConnection == null) return
-        listeningWanted = true
-        pendingSeparator = null
+    private fun startDictation(fromMic: Boolean = false) {
+        if (destroyed || !inputViewActive || activeSession != null) return
+        val connection = currentInputConnection ?: return
+        // A quick reopen must not let the previous session edit this field.
+        discardPartial(finishingSession?.connection)
+        finishingSession = null
+        val session = EditorSession(++nextSessionId, connection)
+        activeSession = session
         dictationState = DictationState.LOADING
         worker.execute {
-            val started = try {
-                engine?.load()
-                if (!listeningWanted) return@execute
-                engine?.start()
-                true
-            } catch (_: Exception) {
-                false
-            }
-            main.post {
-                // Hidden again, destroyed, or already moved to FAILED by a
-                // mid-start engine error: that decision stands.
-                if (destroyed || !listeningWanted || dictationState != DictationState.LOADING) {
-                    return@post
+            if (activeSession !== session) return@execute
+            val model = SpeechModels.selectedModel(this)
+            if (model == null || !micPermissionGranted()) {
+                main.post {
+                    if (activeSession !== session) return@post
+                    activeSession = null
+                    dictationState = DictationState.IDLE
+                    if (fromMic) openSetupScreen() else handlePrerequisitesMissing()
                 }
-                dictationState = if (started) DictationState.LISTENING else DictationState.FAILED
-                if (started) pulseReadyHaptic()
+                return@execute
+            }
+            try {
+                engine.load(model)
+                if (activeSession === session) engine.start(session.id)
+            } catch (_: Exception) {
+                main.post { onEngineError(session.id) }
+            } catch (_: LinkageError) {
+                main.post { onEngineError(session.id) }
             }
         }
     }
 
-    /**
-     * Stops recognition from any state; the trailing final line still
-     * commits after a stop, and the next start is a fresh attempt.
-     */
-    private fun stopDictation() {
-        listeningWanted = false
+    private fun stopDictation(keepTrailingText: Boolean) {
+        val stopping = activeSession
+        activeSession = null
         dictationState = DictationState.IDLE
         micLevel = 0f
-        // super.onDestroy() re-enters here via finishViews after the worker
-        // has been shut down; close() is already queued and mic is null, so
-        // submitting would only throw RejectedExecutionException.
-        if (destroyed) return
-        // start() launches its capture thread last, so a stop must land
-        // after any in-flight load()/start(); the single worker serializes
-        // that order, and stop() joins the thread before returning.
-        worker.execute { engine?.stop() }
+        if (!keepTrailingText) {
+            discardPartial((stopping ?: finishingSession)?.connection)
+            finishingSession = null
+        } else if (stopping != null) {
+            finishingSession = stopping
+        }
+        if (destroyed || stopping == null) return
+        worker.execute {
+            engine.stop(keepTrailingText)
+            if (keepTrailingText) {
+                // The decoder has posted any remaining finals before stop returns.
+                main.post {
+                    if (finishingSession === stopping) {
+                        discardPartial(stopping.connection)
+                        finishingSession = null
+                    }
+                }
+            }
+        }
     }
 
-    /** One-shot pulse when listening begins, so the user knows to just talk. */
-    private fun pulseReadyHaptic() {
-        // performHapticFeedback honors the system haptic-feedback setting; no
-        // permission or vibrator plumbing needed.
+    private fun onEngineReady(id: Long) {
+        if (activeSession?.id != id) return
+        dictationState = DictationState.LISTENING
         inputComposeView?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
 
     // -- Recognition output ---------------------------------------------------
 
-    private fun onPartialText(text: String) {
-        if (destroyed || dictationState != DictationState.LISTENING) return
-        val connection = currentInputConnection ?: return
-        connection.setComposingText(separatorForCurrentField() + text, 1)
-        partialActive = true
+    private fun onPartialText(id: Long, text: String) {
+        val connection = activeSession?.takeIf { it.id == id }?.connection ?: return
+        if (connection !== currentInputConnection) return
+        if (text.isEmpty()) {
+            discardPartial(connection)
+        } else {
+            partialActive = connection.setComposingText(
+                separatorForCurrentField(connection) + text,
+                1
+            )
+        }
     }
 
-    private fun onFinalLine(line: TranscriptLine) {
-        if (destroyed) return
-        val connection = currentInputConnection ?: return
-        val text = line.text.orEmpty()
-        if (text.isNotEmpty()) {
-            // Replaces the composing (partial) region and commits the final line.
-            val separator = separatorForCurrentField()
-            connection.commitText(separator + text, 1)
-            // Ledger entry for backspace: lengths only, never the text.
+    private fun onFinalLine(id: Long, text: String) {
+        val session = activeSession ?: finishingSession ?: return
+        val connection = session.connection
+        if (session.id != id || connection !== currentInputConnection) return
+        if (text.isEmpty()) {
+            discardPartial(connection)
+            return
+        }
+        val separator = separatorForCurrentField(connection)
+        if (connection.commitText(separator + text, 1)) {
+            // Backspace remembers only lengths, never the text.
             committedLines.addLast(
                 CommittedLine(textLength = text.length, separatorLength = separator.length)
             )
             expectedCursor = cursorPosition(connection)
-        } else {
-            connection.finishComposingText()
         }
         partialActive = false
         pendingSeparator = null
     }
 
-    private fun separatorForCurrentField(): String {
+    private fun discardPartial(connection: InputConnection?) {
+        if (partialActive && connection != null && connection === currentInputConnection) {
+            connection.commitText("", 1)
+        }
+        partialActive = false
+        pendingSeparator = null
+    }
+
+    private fun separatorForCurrentField(connection: InputConnection): String {
         pendingSeparator?.let { return it }
-        val connection = currentInputConnection ?: return ""
         return TextJoining.leadingSeparator(connection.getTextBeforeCursor(1, 0))
             .also { pendingSeparator = it }
     }
 
-    private fun onMicLevel(level: Float) {
-        if (destroyed || dictationState != DictationState.LISTENING) return
-        micLevel = level
+    private fun onMicLevel(id: Long, level: Float) {
+        if (activeSession?.id == id && dictationState == DictationState.LISTENING) {
+            micLevel = level
+        }
     }
 
-    private fun onEngineError() {
-        if (destroyed) return
-        if (dictationState != DictationState.LISTENING &&
-            dictationState != DictationState.LOADING
-        ) {
-            return
-        }
-        micLevel = 0f
+    private fun onEngineError(id: Long) {
+        if (activeSession?.id != id) return
+        stopDictation(keepTrailingText = false)
         dictationState = DictationState.FAILED
-        // Clear the failed session before a queued mic-button retry starts.
-        // The worker is still live because `destroyed` gates above.
-        worker.execute { engine?.stop() }
     }
 
     // -- Editing keys --------------------------------------------------------
@@ -426,8 +381,7 @@ class ScribeInputMethodService :
             Backspace.Decision.DiscardPartial -> {
                 // An empty commit replaces (removes) the composing region in
                 // one shot, discarding the whole unstable partial.
-                ic.commitText("", 1)
-                partialActive = false
+                discardPartial(ic)
             }
 
             Backspace.Decision.DeleteSelection -> {

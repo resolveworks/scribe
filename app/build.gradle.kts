@@ -67,8 +67,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    // On-device speech recognition (base Transcriber, driven by DictationEngine)
-    implementation(libs.moonshine.voice)
+    // Upstream Android AAR with ONNX Runtime linked into the Sherpa JNI library.
+    val sherpaVersion = libs.versions.sherpaOnnx.get()
+    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:$sherpaVersion@aar")
 
     // Unit tests
     testImplementation(libs.junit)

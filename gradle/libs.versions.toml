@@ -8,7 +8,7 @@ composeBom = "2026.09.00"
 lifecycle = "2.11.0"
 savedstate = "1.5.0"
 junit = "4.13.2"
-moonshineVoice = "0.1.5"
+sherpaOnnx = "2.0.3"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -21,7 +21,6 @@ androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", 
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-savedstate = { module = "androidx.savedstate:savedstate", version.ref = "savedstate" }
 junit = { module = "junit:junit", version.ref = "junit" }
-moonshine-voice = { module = "ai.moonshine:moonshine-voice", version.ref = "moonshineVoice" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
