@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class ModelSetupError { DOWNLOAD, SELECTION }
 
-/** A null download percentage means this operation only changes the selection. */
+/** Null means selection only; 100 means the download is verified and being installed. */
 internal data class ModelSetupOperation(val model: SpeechModel, val downloadPercent: Int?)
 
 internal data class ModelSetupState(
@@ -94,7 +94,9 @@ internal object ModelSetup {
         context: Context,
         errors: Map<SpeechModel, ModelSetupError>
     ): ModelSetupState {
-        val installed = SpeechModel.entries.filter { SpeechModels.isInstalled(context, it) }.toSet()
+        val installed = GeneratedSherpaCatalog.models
+            .filter { SpeechModels.isInstalled(context, it) }
+            .toSet()
         return ModelSetupState(
             loading = false,
             installed = installed,

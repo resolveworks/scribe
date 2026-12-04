@@ -3,13 +3,14 @@ package works.resolve.scribe.ui.setup
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -17,15 +18,22 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import works.resolve.scribe.GeneratedSherpaCatalog
 import works.resolve.scribe.ModelSetupError
 import works.resolve.scribe.ModelSetupOperation
 import works.resolve.scribe.ModelSetupState
@@ -46,6 +54,15 @@ internal fun SetupScreen(
     onUseModel: (SpeechModel) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val matchingModels = remember(query) {
+        val search = query.trim()
+        GeneratedSherpaCatalog.models.filter { model ->
+            model.id.contains(search, ignoreCase = true) ||
+                model.languages?.contains(search, ignoreCase = true) == true
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -59,76 +76,95 @@ internal fun SetupScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                // Scaffold supplies the edge-to-edge insets (target 37) and the
-                // top-bar height.
                 .padding(innerPadding)
-                // Stay usable on short/landscape displays.
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 24.dp),
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = stringResource(R.string.setup_body),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-
-            SetupStep(
-                headline = stringResource(R.string.setup_enable_ime),
-                status = stringResource(
-                    R.string.setup_ime_status,
-                    stringResource(
-                        if (imeEnabled) R.string.setup_status_yes else R.string.setup_status_no
+            item {
+                val yes = stringResource(R.string.setup_status_yes)
+                val no = stringResource(R.string.setup_status_no)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.setup_body),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                ),
-                iconRes = R.drawable.keyboard_24,
-                done = imeEnabled
-            )
 
-            SetupStep(
-                headline = stringResource(R.string.setup_grant_mic),
-                status = stringResource(
-                    R.string.setup_permission_status,
-                    stringResource(
-                        if (micGranted) R.string.setup_status_yes else R.string.setup_status_no
+                    SetupStep(
+                        headline = stringResource(R.string.setup_enable_ime),
+                        status = stringResource(
+                            R.string.setup_ime_status,
+                            if (imeEnabled) yes else no
+                        ),
+                        iconRes = R.drawable.keyboard_24,
+                        done = imeEnabled
                     )
-                ),
-                iconRes = R.drawable.mic_24,
-                done = micGranted
-            )
 
-            if (!imeEnabled) {
-                Button(
-                    onClick = onOpenImeSettings,
+                    SetupStep(
+                        headline = stringResource(R.string.setup_grant_mic),
+                        status = stringResource(
+                            R.string.setup_permission_status,
+                            if (micGranted) yes else no
+                        ),
+                        iconRes = R.drawable.mic_24,
+                        done = micGranted
+                    )
+
+                    if (!imeEnabled) {
+                        Button(
+                            onClick = onOpenImeSettings,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Text(stringResource(R.string.setup_enable_ime))
+                        }
+                    }
+                    if (!micGranted) {
+                        Button(
+                            onClick = onRequestMicPermission,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Text(stringResource(R.string.setup_grant_mic))
+                        }
+                    }
+                }
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.setup_models_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(stringResource(R.string.setup_models_search)) },
+                    singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                ) {
-                    Text(stringResource(R.string.setup_enable_ime))
+                )
+            }
+            if (matchingModels.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.setup_models_no_matches),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
-            if (!micGranted) {
-                Button(
-                    onClick = onRequestMicPermission,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Text(stringResource(R.string.setup_grant_mic))
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.setup_models_title),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-            for (model in SpeechModel.entries) {
+            items(matchingModels, key = { it.id }) { model ->
                 val installed = model in models.installed
                 ModelRow(
                     model = model,
@@ -149,6 +185,7 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
     val actionLabel = if (installed) R.string.setup_use_model else R.string.setup_download_model
     val status = when {
         models.loading -> stringResource(R.string.setup_models_loading)
+        progress == 100 -> stringResource(R.string.setup_model_installing)
         progress != null -> stringResource(R.string.setup_model_downloading, progress)
         operation != null -> stringResource(R.string.setup_model_activating)
         active -> stringResource(R.string.setup_model_active)
@@ -160,11 +197,17 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
         ModelSetupError.SELECTION -> stringResource(R.string.setup_use_model_failed)
         null -> null
     }
+    val type = stringResource(
+        if (model.streaming) R.string.setup_model_streaming else R.string.setup_model_offline
+    )
+    val sizeMb = (model.sizeBytes + model.extras.sumOf { it.sizeBytes } + 500_000) / 1_000_000
     ListItem(
-        headlineContent = { Text(stringResource(model.nameRes)) },
+        headlineContent = { Text(model.id.removePrefix("sherpa-onnx-")) },
         supportingContent = {
             Column {
-                Text(stringResource(R.string.setup_model_size, model.sizeMb))
+                Text(type)
+                model.languages?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                Text(stringResource(R.string.setup_model_size, sizeMb))
                 Text(status)
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
             }
@@ -180,12 +223,14 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
         }
     )
     if (progress != null) {
-        LinearProgressIndicator(
-            progress = { progress / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        )
+        val modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+        if (progress == 100) {
+            LinearProgressIndicator(modifier = modifier)
+        } else {
+            LinearProgressIndicator(progress = { progress / 100f }, modifier = modifier)
+        }
     }
 }
 
@@ -220,15 +265,17 @@ private fun SetupStep(headline: String, status: String, @DrawableRes iconRes: In
 @Preview(showBackground = true)
 @Composable
 private fun SetupScreenPreview() {
+    val active = GeneratedSherpaCatalog.models.firstOrNull()
+    val downloading = GeneratedSherpaCatalog.models.getOrNull(1)
     ScribeTheme {
         SetupScreen(
             imeEnabled = true,
             micGranted = true,
             models = ModelSetupState(
                 loading = false,
-                installed = setOf(SpeechModel.ZIPFORMER_20M),
-                active = SpeechModel.ZIPFORMER_20M,
-                operation = ModelSetupOperation(SpeechModel.ZIPFORMER2, 40)
+                installed = setOfNotNull(active),
+                active = active,
+                operation = downloading?.let { ModelSetupOperation(it, 40) }
             ),
             onOpenImeSettings = {},
             onRequestMicPermission = {},
