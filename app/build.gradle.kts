@@ -13,8 +13,8 @@ android {
         applicationId = "works.resolve.scribe"
         minSdk = 36
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1-beta.1"
 
         // Single 64-bit ARM ABI: minSdk 36 means every install target is arm64.
         ndk {
