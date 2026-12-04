@@ -12,7 +12,8 @@ import com.k2fsa.sherpa.onnx.getVadModelConfig
 internal object SherpaPresets {
     private val pathComponent = Regex("[\\w.-]+")
 
-    val models: List<SpeechModel> by lazy {
+    // Only for recognizing installations made before the curated catalogue.
+    val legacyModels: List<SpeechModel> by lazy {
         (presets(::online) + presets(::offline))
             // Some archives have both full-precision and int8 presets; prefer int8 on mobile.
             .sortedByDescending { model -> model.files.count { it.endsWith(".int8.onnx") } }
@@ -21,11 +22,22 @@ internal object SherpaPresets {
             .toList()
     }
 
+    fun streamingModel(index: Int): SpeechModel = streamingModel {
+        checkNotNull(getModelConfig(index))
+    }
+
+    fun streamingModel(load: () -> OnlineModelConfig): SpeechModel {
+        fun config() = onlineConfig(load())
+        return checkNotNull(model(config(), ::config))
+    }
+
     fun sileroVad() = checkNotNull(getVadModelConfig(0))
 
-    private fun online(index: Int): SherpaConfig? = getModelConfig(index)?.let { config ->
+    private fun online(index: Int): SherpaConfig? = getModelConfig(index)?.let(::onlineConfig)
+
+    private fun onlineConfig(config: OnlineModelConfig): SherpaConfig.Online {
         config.debug = false
-        SherpaConfig.Online(OnlineRecognizerConfig(modelConfig = config))
+        return SherpaConfig.Online(OnlineRecognizerConfig(modelConfig = config))
     }
 
     private fun offline(index: Int): SherpaConfig? = getOfflineModelConfig(index)?.let { config ->
@@ -59,7 +71,7 @@ internal object SherpaPresets {
             }
             path.substringAfter('/')
         }
-        return SpeechModel(id, files, preset is SherpaConfig.Online) { directory ->
+        return SpeechModel(id, files, streaming = preset is SherpaConfig.Online) { directory ->
             load().apply {
                 mapPaths { path ->
                     if (path.isEmpty()) return@mapPaths path

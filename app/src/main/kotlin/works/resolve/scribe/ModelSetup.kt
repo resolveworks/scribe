@@ -52,6 +52,7 @@ internal object ModelSetup {
         val current = mutableState.value
         if (current.loading || current.operation != null || current.active == model) return
         // Reject stale callbacks after the model's availability changes.
+        if (model !in current.models) return
         val installed = model in current.installed
         if (download == installed) return
 
@@ -103,12 +104,14 @@ internal object ModelSetup {
         context: Context,
         errors: Map<SpeechModel, ModelSetupError>
     ): ModelSetupState {
-        val models = SherpaPresets.models
-        val installed = models.filter { SpeechModels.isInstalled(context, it) }.toSet()
+        val legacyInstalled = ModelCatalog.legacyModels.filter {
+            SpeechModels.isInstalled(context, it)
+        }
+        val installed = ModelCatalog.models.filter { SpeechModels.isInstalled(context, it) }
         return ModelSetupState(
             loading = false,
-            models = models,
-            installed = installed,
+            models = ModelCatalog.models + legacyInstalled,
+            installed = (installed + legacyInstalled).toSet(),
             active = SpeechModels.selectedModel(context),
             errors = errors
         )

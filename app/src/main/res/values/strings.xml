@@ -11,8 +11,10 @@
     <string name="setup_enable_ime">Enable keyboard</string>
     <string name="setup_grant_mic">Allow microphone</string>
     <string name="setup_models_title">Speech models</string>
-    <string name="setup_models_search">Search models</string>
-    <string name="setup_models_no_matches">No matching models</string>
+    <string name="setup_language">Language</string>
+    <string name="setup_languages_all">All languages</string>
+    <string name="setup_language_mandarin">Mandarin</string>
+    <string name="setup_models_no_matches">No models for this language</string>
     <string name="setup_models_loading">Checking models…</string>
     <string name="setup_model_streaming">Streaming · Live text</string>
     <string name="setup_model_offline">Offline · Finalized segments only</string>

@@ -15,7 +15,7 @@ the device.
 ## Current scope
 
 - Multilingual dictation, depending on the selected model
-- Streaming and non-streaming Sherpa-ONNX models, including Chinese–English X-ASR
+- A curated streaming Sherpa-ONNX model catalogue, including Mandarin–English X-ASR
 - Delete, enter, and return-to-previous-keyboard controls
 - Android 16 (API 36) or newer (ARM64)
 - No transcript history, cloud services, or conventional keyboard
@@ -28,20 +28,27 @@ general-purpose keyboard.
 1. Install and open Scribe.
 2. Enable it in Android's keyboard settings.
 3. Grant microphone permission.
-4. Search the model picker and download a model. The first download becomes
-   active automatically.
+4. Choose a language in the model picker and download a model. The first
+   download becomes active automatically if no installed model is already active.
 5. Select Scribe as the current keyboard and start speaking.
 
 To switch models, open Scribe's setup app, download the other model if needed,
 and tap **Use**. Installed models stay on the device. The new selection takes
 effect the next time the keyboard opens. Internet access is needed only for
-model downloads; both recognition modes and model switching work without it.
+model downloads; browsing, recognition, and switching between installed models
+work offline.
 
-The picker uses the CPU presets bundled in Sherpa's Android library. Scribe
-downloads each archive directly from Sherpa's official `asr-models` release
-on GitHub and checks the archive before installing it. Browsing the presets
-and switching between installed models work offline. Silero VAD, which detects
-speech boundaries for non-streaming models, is bundled with the app.
+The [catalogue](app/src/main/kotlin/works/resolve/scribe/ModelCatalog.kt) ships
+with Scribe. It lists 34 streaming variants and downloads their original
+archives directly from Sherpa's official `asr-models` release on GitHub.
+The language dropdown filters the list; it doesn't set the recognizer's
+language. Previously installed models outside the catalogue, including
+non-streaming models, are still selectable under **All languages**. Silero VAD
+remains bundled for those non-streaming installations.
+
+The catalogue uses Sherpa's CPU configurations. Device testing is still needed
+for both FP16 Mandarin Zipformer CTC variants and for Indonesian and Thai with
+PengChengStarling, since Sherpa doesn't apply its original language prompts.
 
 ## Privacy
 

@@ -12,7 +12,8 @@ Deliberately an MVP — see the hard rules before adding scope.
   permission, and download and select a speech model. Default Material 3
   look, dynamic system colors, no custom styling.
 - On-device, multilingual recognition with the standard Sherpa Android runtime.
-  The picker uses the streaming and non-streaming presets bundled in the Android AAR.
+  Downloads are limited to Scribe's curated streaming catalogue, filterable by
+  language. Previously installed models remain usable.
 
 Out of scope: broader settings screens, custom model imports, hardware-specific
 runtimes, non-voice keyboards, transcript history, cloud services.
@@ -26,8 +27,9 @@ runtimes, non-voice keyboards, transcript history, cloud services.
     drives the input view.
   - `MainActivity.kt`, `ui/setup/SetupScreen.kt`, `ui/ime/ImeKeyboard.kt`,
     `ui/theme/` — the Compose setup flow and minimal IME UI.
-  - `SpeechModel.kt`, `SherpaPresets.kt` — discover Sherpa's bundled CPU presets
-    and resolve their paths into the app's model directory. No separate catalog.
+  - `ModelCatalog.kt`, `SpeechModel.kt`, `SherpaPresets.kt` — the local streaming
+    catalogue and its CPU configs (bundled presets or explicit configurations).
+    Resolve model paths into app-private storage and keep legacy installs usable.
   - `SpeechModels.kt`, `ModelSetup.kt` — direct official archive downloads,
     installation, selection, and process-scoped setup operations.
   - `DictationEngine.kt` — one `AudioRecord` capture path for Sherpa's streaming

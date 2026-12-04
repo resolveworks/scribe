@@ -40,7 +40,7 @@ internal object SpeechModels {
         } catch (_: NoSuchFileException) {
             return null
         }
-        return SherpaPresets.models.firstOrNull { it.id == id && isInstalled(context, it) }
+        return id?.let(ModelCatalog::find)?.takeIf { isInstalled(context, it) }
     }
 
     fun isInstalled(context: Context, model: SpeechModel): Boolean =

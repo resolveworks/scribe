@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -29,10 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import java.text.Collator
+import java.util.Locale
 import works.resolve.scribe.ModelInstallPhase
 import works.resolve.scribe.ModelInstallProgress
 import works.resolve.scribe.ModelSetupError
@@ -55,10 +61,11 @@ internal fun SetupScreen(
     onUseModel: (SpeechModel) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val matchingModels = remember(query, models.models) {
-        val search = query.trim()
-        models.models.filter { it.id.contains(search, ignoreCase = true) }
+    var language by rememberSaveable { mutableStateOf<String?>(null) }
+    val languages = remember(models.models) { models.models.flatMap { it.languages }.toSet() }
+    val matchingModels = remember(language, models.models) {
+        val selected = language
+        if (selected == null) models.models else models.models.filter { selected in it.languages }
     }
 
     Scaffold(
@@ -78,8 +85,7 @@ internal fun SetupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding(),
+                .consumeWindowInsets(innerPadding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -144,14 +150,11 @@ internal fun SetupScreen(
                 )
             }
             item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text(stringResource(R.string.setup_models_search)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                LanguageDropdown(
+                    languages = languages,
+                    selected = language,
+                    onSelect = { language = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                 )
             }
             if (models.loading || matchingModels.isEmpty()) {
@@ -170,6 +173,68 @@ internal fun SetupScreen(
                     model = model,
                     models = models,
                     onAction = { if (installed) onUseModel(model) else onDownloadModel(model) }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LanguageDropdown(
+    languages: Set<String>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val locale = LocalConfiguration.current.locales[0]
+    val mandarin = stringResource(R.string.setup_language_mandarin)
+    val all = stringResource(R.string.setup_languages_all)
+    val options = remember(languages, locale, mandarin) {
+        languages.map { tag ->
+            val name = if (tag ==
+                "cmn"
+            ) {
+                mandarin
+            } else {
+                Locale.forLanguageTag(tag).getDisplayLanguage(locale)
+            }
+            tag to name
+        }.sortedWith(compareBy(Collator.getInstance(locale)) { it.second })
+    }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = options.firstOrNull { it.first == selected }?.second ?: all,
+            onValueChange = {},
+            readOnly = true,
+            enabled = options.isNotEmpty(),
+            singleLine = true,
+            label = { Text(stringResource(R.string.setup_language)) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(
+                ExposedDropdownMenuAnchorType.PrimaryNotEditable
+            )
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(all) },
+                onClick = {
+                    onSelect(null)
+                    expanded = false
+                }
+            )
+            for ((code, name) in options) {
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    onClick = {
+                        onSelect(code)
+                        expanded = false
+                    }
                 )
             }
         }
@@ -212,7 +277,7 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
         if (model.streaming) R.string.setup_model_streaming else R.string.setup_model_offline
     )
     ListItem(
-        headlineContent = { Text(model.id.removePrefix("sherpa-onnx-")) },
+        headlineContent = { Text(model.name) },
         supportingContent = {
             Column {
                 Text(type)
@@ -271,8 +336,18 @@ private fun SetupStep(headline: String, status: String, @DrawableRes iconRes: In
 @Preview(showBackground = true)
 @Composable
 private fun SetupScreenPreview() {
-    val active = SpeechModel("streaming-zipformer-en", emptyList(), true) { error("Preview model") }
-    val unpacking = active.copy(id = "whisper-tiny.en", streaming = false)
+    val active = SpeechModel(
+        id = "streaming-zipformer-en",
+        files = emptyList(),
+        streaming = true,
+        name = "Zipformer English · 20M",
+        languageTags = listOf("en")
+    ) { error("Preview model") }
+    val unpacking = active.copy(
+        id = "streaming-zipformer-ctc-zh",
+        name = "Mandarin Zipformer CTC · Regular · INT8",
+        languageTags = listOf("cmn")
+    )
     ScribeTheme {
         SetupScreen(
             imeEnabled = true,
