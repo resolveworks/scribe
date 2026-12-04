@@ -34,7 +34,6 @@ class SpeechModelsTest {
         val model = SpeechModel(
             id = "model",
             files = listOf("encoder.onnx"),
-            streaming = true,
             config = { error("Not needed for extraction") }
         )
 

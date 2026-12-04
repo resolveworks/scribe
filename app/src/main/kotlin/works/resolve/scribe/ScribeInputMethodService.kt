@@ -289,7 +289,7 @@ class ScribeInputMethodService :
         }
     }
 
-    private fun onFinalLine(id: Long, segmentId: Long?, text: String) {
+    private fun onFinalLine(id: Long, segmentId: Long, text: String) {
         val session = activeSession ?: finishingSession ?: return
         val connection = session.connection
         if (session.id != id || connection !== currentInputConnection) return

@@ -26,8 +26,7 @@ internal class DictationEdits {
     var composingSegment: Long? = null
     private var discardedSegment: Long? = null
 
-    /** Offline finals have no live segment to discard. */
-    fun accepts(segmentId: Long?): Boolean = segmentId == null || segmentId != discardedSegment
+    fun accepts(segmentId: Long): Boolean = segmentId != discardedSegment
 
     /** Suppress further results while the caller clears the composing text. */
     fun cancelComposingSegment(): Boolean {

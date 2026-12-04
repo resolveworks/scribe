@@ -2,57 +2,49 @@ package works.resolve.scribe
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.AssetManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
-import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
-import com.k2fsa.sherpa.onnx.Vad
 import java.util.concurrent.LinkedBlockingQueue
 import works.resolve.scribe.ime.AudioLevels
 
 /**
- * One loaded Sherpa recognizer (with VAD for offline models) and at most one
- * microphone session. The caller's serialized worker owns load/start/stop/close.
- * During a session only the decoder calls Sherpa; stop joins it before release.
- * Events carry the session ID and are delivered on the main thread. Streaming
- * results also carry a segment ID, shared by its partials and final.
+ * One streaming Sherpa recognizer and at most one microphone session.
+ * The caller's serialized worker owns load/start/stop/close. During a session
+ * only the decoder calls Sherpa; stop joins it before release. Events carry the
+ * session ID and are delivered on the main thread. Each segment's partials and
+ * final share a segment ID.
  */
 internal class DictationEngine(
     private val context: Context,
     private val onReady: (Long) -> Unit,
     private val onPartial: (Long, Long, String) -> Unit,
-    private val onFinal: (Long, Long?, String) -> Unit,
+    private val onFinal: (Long, Long, String) -> Unit,
     private val onError: (Long) -> Unit,
     private val onLevel: (Long, Float) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var loadedModel: SpeechModel? = null
-    private var backend: Backend? = null
+    private var recognizer: OnlineRecognizer? = null
     private var session: Session? = null
 
     fun load(model: SpeechModel) {
         check(session == null)
         if (loadedModel == model) return
 
-        releaseBackend()
+        releaseRecognizer()
         val directory = SpeechModels.directory(context, model)
-        backend = when (val config = model.config(directory)) {
-            is SherpaConfig.Online -> Backend.Online(config.value)
-            is SherpaConfig.Offline -> Backend.Offline(config.value, context.assets)
-        }
+        recognizer = OnlineRecognizer(config = model.config(directory))
         loadedModel = model
     }
 
     fun start(id: Long) {
         check(session == null)
-        val started = Session(id, checkNotNull(backend))
+        val started = Session(id, checkNotNull(recognizer))
         started.decoder = Thread({ decode(started) }, "scribe-sherpa-decode")
         started.capture = Thread({ capture(started) }, "scribe-mic-capture")
         session = started
@@ -80,12 +72,12 @@ internal class DictationEngine(
 
     fun close() {
         stop(keepTrailingText = false)
-        releaseBackend()
+        releaseRecognizer()
     }
 
-    private fun releaseBackend() {
-        val releasing = backend
-        backend = null
+    private fun releaseRecognizer() {
+        val releasing = recognizer
+        recognizer = null
         loadedModel = null
         releasing?.release()
     }
@@ -141,10 +133,7 @@ internal class DictationEngine(
 
     private fun decode(session: Session) {
         try {
-            when (val loaded = session.backend) {
-                is Backend.Online -> decodeOnline(session, loaded.recognizer)
-                is Backend.Offline -> decodeOffline(session, loaded.recognizer, loaded.vad)
-            }
+            decodeOnline(session, session.recognizer)
         } catch (_: Exception) {
             if (session.drain) fail(session)
         } catch (_: LinkageError) {
@@ -203,75 +192,12 @@ internal class DictationEngine(
         while (recognizer.isReady(stream)) recognizer.decode(stream)
     }
 
-    private fun decodeOffline(session: Session, recognizer: OfflineRecognizer, vad: Vad) {
-        vad.reset()
-        try {
-            consumeAudio(session) { audio ->
-                vad.acceptWaveform(audio)
-                decodeSegments(session, recognizer, vad)
-            }
-            if (session.drain) {
-                vad.flush()
-                decodeSegments(session, recognizer, vad)
-            }
-        } finally {
-            // Reset clears queued segments, buffered audio and the detector's state.
-            vad.reset()
-        }
-    }
-
-    private fun decodeSegments(session: Session, recognizer: OfflineRecognizer, vad: Vad) {
-        while (session.drain && !vad.empty()) {
-            val samples = vad.front().samples
-            vad.pop()
-            recognizer.createStream().use { stream ->
-                stream.acceptWaveform(samples, SAMPLE_RATE)
-                recognizer.decode(stream)
-                if (session.drain) {
-                    val text = recognizer.getResult(stream).text.trim()
-                    if (text.isNotEmpty()) main.post { onFinal(session.id, null, text) }
-                }
-            }
-        }
-    }
-
-    private sealed interface Backend {
-        fun release()
-
-        class Online(config: OnlineRecognizerConfig) : Backend {
-            val recognizer = OnlineRecognizer(config = config)
-
-            override fun release() = recognizer.release()
-        }
-
-        class Offline(config: OfflineRecognizerConfig, assets: AssetManager) : Backend {
-            val recognizer = OfflineRecognizer(config = config)
-            val vad = try {
-                Vad(assetManager = assets, config = SherpaPresets.sileroVad())
-            } catch (failure: Throwable) {
-                recognizer.release()
-                throw failure
-            }
-
-            override fun release() {
-                try {
-                    vad.release()
-                } finally {
-                    recognizer.release()
-                }
-            }
-        }
-    }
-
-    private class Session(val id: Long, val backend: Backend) {
+    private class Session(val id: Long, val recognizer: OnlineRecognizer) {
         @Volatile var record = true
 
         @Volatile var drain = true
 
-        // A whole-segment decode can stall consumption longer than one streaming step.
-        private val chunks =
-            if (backend is Backend.Offline) OFFLINE_QUEUE_CHUNKS else ONLINE_QUEUE_CHUNKS
-        val audio = LinkedBlockingQueue<FloatArray>(chunks + 1)
+        val audio = LinkedBlockingQueue<FloatArray>(QUEUE_CHUNKS + 1)
         lateinit var capture: Thread
         lateinit var decoder: Thread
     }
@@ -282,11 +208,10 @@ internal class DictationEngine(
         const val ENCODING = AudioFormat.ENCODING_PCM_FLOAT
         const val READ_SAMPLES = 512 // ~32 ms at 16 kHz
         const val MIN_BUFFER_BYTES = 2 * READ_SAMPLES * Float.SIZE_BYTES
-        const val ONLINE_QUEUE_CHUNKS = 96 // ~3 s of input
-        const val OFFLINE_QUEUE_CHUNKS = 384 // ~12 s of input
+        const val QUEUE_CHUNKS = 96 // ~3 s of input
 
         // inputFinished flushes features, not the encoder window, whose size Kotlin can't query.
-        // Pad for two 1.12 s chunk intervals (longest upstream Kotlin preset) plus framing slack.
+        // Pad for the catalogue's chunk intervals (up to 1.92 s) plus framing slack.
         const val TAIL_SAMPLES = SAMPLE_RATE * 5 / 2
         val END_OF_STREAM = FloatArray(0)
     }

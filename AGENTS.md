@@ -6,14 +6,12 @@ Deliberately an MVP — see the hard rules before adding scope.
 ## Scope / MVP
 
 - A voice-input IME, always listening while the keyboard is shown. Streaming
-  recognizers compose live hypotheses and commit at endpoints. Non-streaming
-  recognizers commit finalized speech segments detected by Sherpa's VAD.
+  recognizers compose live hypotheses and commit at endpoints.
 - A minimal Compose setup activity: enable the IME, grant the microphone
   permission, and download and select a speech model. Default Material 3
   look, dynamic system colors, no custom styling.
 - On-device, multilingual recognition with the standard Sherpa Android runtime.
-  Downloads are limited to Scribe's curated streaming catalogue, filterable by
-  language. Previously installed models remain usable.
+  Only Scribe's curated streaming catalogue is supported. Filter it by language.
 
 Out of scope: broader settings screens, custom model imports, hardware-specific
 runtimes, non-voice keyboards, transcript history, cloud services.
@@ -29,12 +27,11 @@ runtimes, non-voice keyboards, transcript history, cloud services.
     `ui/theme/` — the Compose setup flow and minimal IME UI.
   - `ModelCatalog.kt`, `SpeechModel.kt`, `SherpaPresets.kt` — the local streaming
     catalogue and its CPU configs (bundled presets or explicit configurations).
-    Resolve model paths into app-private storage and keep legacy installs usable.
+    Resolve model paths into app-private storage.
   - `SpeechModels.kt`, `ModelSetup.kt` — direct official archive downloads,
     installation, selection, and process-scoped setup operations.
-  - `DictationEngine.kt` — one `AudioRecord` capture path for Sherpa's streaming
-    recognizer or offline recognizer plus Silero VAD. Decode on a separate
-    thread; recognizer lifecycle and joins run on the service worker.
+  - `DictationEngine.kt` — `AudioRecord` capture for Sherpa's streaming recognizer.
+    Decode on a separate thread; recognizer lifecycle and joins run on the service worker.
   - `ime/ImePolicies.kt` — pure policy helpers for editor actions and text
     edits; put new editing policy here, not in the service.
 - `app/src/main/res/` — icons and `xml/input_method.xml` (one voice subtype,
@@ -62,7 +59,7 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - **Toolchain stays bleeding-edge.** Never downgrade AGP, Kotlin, Gradle,
   or libraries to fix something — find the current-API way.
 - **Never call Sherpa on the main thread.** Load/release native recognizers
-  and VAD on the service's serialized worker. One decoder thread handles
+  on the service's serialized worker. One decoder thread handles
   inference; join it without a timeout before releasing or replacing them.
 - **A hypothesis is not a final.** Compose partials, commit only recognized
   finals, and discard stale callbacks when the editor/session changes.

@@ -16,8 +16,6 @@
     <string name="setup_language_mandarin">Mandarin</string>
     <string name="setup_models_no_matches">No models for this language</string>
     <string name="setup_models_loading">Checking models…</string>
-    <string name="setup_model_streaming">Streaming · Live text</string>
-    <string name="setup_model_offline">Offline · Finalized segments only</string>
     <string name="setup_model_not_downloaded">Not downloaded</string>
     <string name="setup_model_downloading">Downloading… %1$d%%</string>
     <string name="setup_model_downloading_unknown">Downloading…</string>
@@ -26,7 +24,7 @@
     <string name="setup_model_downloaded">Downloaded</string>
     <string name="setup_model_active">Downloaded · Active</string>
     <string name="setup_model_activating">Downloaded · Activating…</string>
-    <string name="setup_download_model">Download</string>
+    <string name="setup_download_model">Download %1$s</string>
     <string name="setup_use_model">Use</string>
     <string name="setup_download_failed">Could not download or install this model. Try again.</string>
     <string name="setup_use_model_failed">Could not activate this model. Try again.</string>

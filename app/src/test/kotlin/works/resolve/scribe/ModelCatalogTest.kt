@@ -16,7 +16,7 @@ class ModelCatalogTest {
         val expected = checkNotNull(javaClass.getResourceAsStream("/catalog-model-ids.txt"))
             .bufferedReader().use { it.readLines() }
         assertEquals(expected.sorted(), models.map { it.id }.sorted())
-        assertTrue(models.all { it.streaming && it.languageTags.isNotEmpty() })
+        assertTrue(models.all { it.languageTags.isNotEmpty() })
         assertEquals(models.size, models.map { it.name }.toSet().size)
     }
 
@@ -43,7 +43,7 @@ class ModelCatalogTest {
     fun onlineConfigsResolveAllRequiredGraphsAndTokensIntoInstallDirectory() {
         val directory = File("test-model-dir").absoluteFile
         for (model in models) {
-            val config = (model.config(directory) as SherpaConfig.Online).value.modelConfig
+            val config = model.config(directory).modelConfig
             val paths = listOf(
                 config.transducer.encoder,
                 config.transducer.decoder,
@@ -76,12 +76,10 @@ class ModelCatalogTest {
     }
 
     @Test
-    fun existingSelectionIdsResolveWithoutAddingLegacyModelsToCatalogue() {
+    fun selectionIdsResolveOnlyForCatalogueModels() {
         for (model in models) assertSame(model, ModelCatalog.find(model.id))
-        val legacyOffline = ModelCatalog.legacyModels.first { !it.streaming }
-        assertSame(legacyOffline, ModelCatalog.find(legacyOffline.id))
-        assertTrue(legacyOffline.languages.isEmpty())
-        assertFalse(models.any { it.id == legacyOffline.id })
+        assertNull(ModelCatalog.find("sherpa-onnx-whisper-tiny.en"))
+        assertNull(ModelCatalog.find("sherpa-onnx-streaming-zipformer-fr-2023-04-14"))
         assertNull(ModelCatalog.find("unrecognized-model"))
     }
 }

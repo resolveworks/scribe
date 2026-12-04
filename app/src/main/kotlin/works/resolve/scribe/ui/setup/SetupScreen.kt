@@ -17,6 +17,7 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -248,7 +249,6 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
     val operation = models.operation?.takeIf { it.model == model }
     val progress = operation?.installProgress
     val percent = progress?.percent
-    val actionLabel = if (installed) R.string.setup_use_model else R.string.setup_download_model
     val status = when {
         progress?.phase == ModelInstallPhase.DOWNLOAD -> if (percent == null) {
             stringResource(R.string.setup_model_downloading_unknown)
@@ -273,22 +273,31 @@ private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -
         ModelSetupError.SELECTION -> stringResource(R.string.setup_use_model_failed)
         null -> null
     }
-    val type = stringResource(
-        if (model.streaming) R.string.setup_model_streaming else R.string.setup_model_offline
-    )
     ListItem(
         headlineContent = { Text(model.name) },
         supportingContent = {
             Column {
-                Text(type)
                 Text(status)
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         trailingContent = if (!models.loading && !active && operation == null) {
             {
-                OutlinedButton(onClick = onAction, enabled = models.operation == null) {
-                    Text(stringResource(actionLabel))
+                val enabled = models.operation == null
+                if (installed) {
+                    OutlinedButton(onClick = onAction, enabled = enabled) {
+                        Text(stringResource(R.string.setup_use_model))
+                    }
+                } else {
+                    IconButton(onClick = onAction, enabled = enabled) {
+                        Icon(
+                            painter = painterResource(R.drawable.download_24),
+                            contentDescription = stringResource(
+                                R.string.setup_download_model,
+                                model.name
+                            )
+                        )
+                    }
                 }
             }
         } else {
@@ -339,7 +348,6 @@ private fun SetupScreenPreview() {
     val active = SpeechModel(
         id = "streaming-zipformer-en",
         files = emptyList(),
-        streaming = true,
         name = "Zipformer English · 20M",
         languageTags = listOf("en")
     ) { error("Preview model") }

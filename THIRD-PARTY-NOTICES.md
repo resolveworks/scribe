@@ -18,6 +18,3 @@ changed by this project's license (GPL-3.0).
   [Sherpa-ONNX ASR releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models).
   Model terms and attribution vary; see the
   [upstream model documentation](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/index.html).
-- [Silero VAD](https://github.com/snakers4/silero-vad) is bundled as the
-  [`silero_vad.onnx` asset from Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx)
-  under the [MIT License](app/src/main/assets/licenses/silero-vad-MIT.txt).

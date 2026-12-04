@@ -66,7 +66,6 @@ class DictationEditsTest {
         val edits = DictationEdits()
         assertFalse(edits.cancelComposingSegment())
         assertTrue(edits.accepts(0L))
-        assertTrue(edits.accepts(null))
     }
 
     @Test

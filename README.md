@@ -5,8 +5,8 @@ mostly for personal use because I wanted a good voice keyboard for the latest
 GrapheneOS.
 
 When Scribe is selected, it listens while the keyboard is visible and inserts
-speech into the focused text field. Streaming models show live composing text.
-Non-streaming models wait for a pause and then insert the whole segment.
+speech into the focused text field. Text appears as you speak and is committed
+when the recognizer detects the end of a phrase.
 
 Speech recognition is provided by
 [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) and runs entirely on
@@ -42,9 +42,9 @@ The [catalogue](app/src/main/kotlin/works/resolve/scribe/ModelCatalog.kt) ships
 with Scribe. It lists 34 streaming variants and downloads their original
 archives directly from Sherpa's official `asr-models` release on GitHub.
 The language dropdown filters the list; it doesn't set the recognizer's
-language. Previously installed models outside the catalogue, including
-non-streaming models, are still selectable under **All languages**. Silero VAD
-remains bundled for those non-streaming installations.
+language. Only models in the catalogue can be selected. If your previous
+selection was outside the catalogue, choose a supported model in setup. Scribe
+doesn't delete old downloads.
 
 The catalogue uses Sherpa's CPU configurations. Device testing is still needed
 for both FP16 Mandarin Zipformer CTC variants and for Indonesian and Thai with

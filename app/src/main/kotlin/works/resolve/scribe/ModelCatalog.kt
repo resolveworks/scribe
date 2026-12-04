@@ -96,14 +96,7 @@ internal object ModelCatalog {
 
     private val byId by lazy { models.associateBy { it.id } }
 
-    // Existing downloads and selections survive a catalogue change. They cannot be downloaded
-    // again from this list, and we don't guess language tags for them based on the archive name.
-    val legacyModels: List<SpeechModel> by lazy {
-        SherpaPresets.legacyModels.filterNot { it.id in byId }
-    }
-    private val legacyById by lazy { legacyModels.associateBy { it.id } }
-
-    fun find(id: String): SpeechModel? = byId[id] ?: legacyById[id]
+    fun find(id: String): SpeechModel? = byId[id]
 
     private fun preset(index: Int, name: String, vararg languages: String): SpeechModel =
         SherpaPresets.streamingModel(index).copy(name = name, languageTags = languages.toList())

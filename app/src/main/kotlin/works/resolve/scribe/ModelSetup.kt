@@ -104,14 +104,11 @@ internal object ModelSetup {
         context: Context,
         errors: Map<SpeechModel, ModelSetupError>
     ): ModelSetupState {
-        val legacyInstalled = ModelCatalog.legacyModels.filter {
-            SpeechModels.isInstalled(context, it)
-        }
-        val installed = ModelCatalog.models.filter { SpeechModels.isInstalled(context, it) }
+        val models = ModelCatalog.models
         return ModelSetupState(
             loading = false,
-            models = ModelCatalog.models + legacyInstalled,
-            installed = (installed + legacyInstalled).toSet(),
+            models = models,
+            installed = models.filter { SpeechModels.isInstalled(context, it) }.toSet(),
             active = SpeechModels.selectedModel(context),
             errors = errors
         )
