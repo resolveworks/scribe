@@ -14,9 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import works.resolve.scribe.ui.setup.ModelState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import works.resolve.scribe.ui.setup.SetupScreen
 import works.resolve.scribe.ui.theme.ScribeTheme
 
@@ -24,13 +22,6 @@ class MainActivity : ComponentActivity() {
 
     private var imeEnabled by mutableStateOf(false)
     private var micGranted by mutableStateOf(false)
-    private var modelState by mutableStateOf(ModelState.NOT_DOWNLOADED)
-
-    /** Overall download fraction; null while the size is unknown. */
-    private var downloadProgress by mutableStateOf<Float?>(null)
-
-    /** The Moonshine cache check and download block; keep them serialized off the main thread. */
-    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
 
     /**
      * Whether the mic permission has been requested from this install at
@@ -44,46 +35,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        refreshState()
+        ModelSetup.initialize(this)
 
         setContent {
+            val models by ModelSetup.state.collectAsStateWithLifecycle()
             ScribeTheme {
                 SetupScreen(
                     imeEnabled = imeEnabled,
                     micGranted = micGranted,
-                    modelState = modelState,
-                    downloadProgress = downloadProgress,
+                    models = models,
                     onOpenImeSettings = ::openImeSettings,
                     onRequestMicPermission = ::requestMicPermission,
-                    onDownloadModel = ::downloadModel
+                    onDownloadModel = { ModelSetup.download(this, it) },
+                    onUseModel = { ModelSetup.use(this, it) }
                 )
             }
         }
     }
 
-    override fun onDestroy() {
-        worker.shutdown()
-        super.onDestroy()
-    }
-
     override fun onResume() {
         super.onResume()
-        refreshState()
-    }
-
-    private fun refreshState() {
         imeEnabled = isImeEnabled(this)
         micGranted = isMicGranted(this)
-        if (modelState == ModelState.DOWNLOADING) return
-        worker.execute {
-            val downloaded = MoonshineModel.isDownloaded(this)
-            runOnUiThread {
-                if (modelState != ModelState.DOWNLOADING) {
-                    modelState =
-                        if (downloaded) ModelState.DOWNLOADED else ModelState.NOT_DOWNLOADED
-                }
-            }
-        }
     }
 
     private fun openImeSettings() {
@@ -121,23 +94,6 @@ class MainActivity : ComponentActivity() {
                 Uri.fromParts("package", packageName, null)
             )
         )
-    }
-
-    private fun downloadModel() {
-        if (modelState == ModelState.DOWNLOADING) return
-        modelState = ModelState.DOWNLOADING
-        downloadProgress = null
-        worker.execute {
-            val downloaded = MoonshineModel.download(this) { fraction ->
-                runOnUiThread {
-                    if (modelState == ModelState.DOWNLOADING) downloadProgress = fraction
-                }
-            }
-            runOnUiThread {
-                downloadProgress = null
-                modelState = if (downloaded) ModelState.DOWNLOADED else ModelState.FAILED
-            }
-        }
     }
 
     private val micPermissionLauncher =

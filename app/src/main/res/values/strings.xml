@@ -10,10 +10,20 @@
     <string name="setup_status_no">no</string>
     <string name="setup_enable_ime">Enable keyboard</string>
     <string name="setup_grant_mic">Allow microphone</string>
-    <string name="setup_download_model">Download speech model</string>
-    <string name="setup_model_status">Model downloaded: %1$s</string>
-    <string name="setup_model_downloading">Downloading…</string>
+    <string name="setup_models_title">English speech models</string>
+    <string name="setup_models_loading">Checking model…</string>
+    <string name="setup_model_zipformer_20m" translatable="false">Zipformer 20M</string>
+    <string name="setup_model_zipformer2" translatable="false">Zipformer2</string>
+    <string name="setup_model_size">About %1$d MB</string>
+    <string name="setup_model_not_downloaded">Not downloaded</string>
+    <string name="setup_model_downloading">Downloading… %1$d%%</string>
+    <string name="setup_model_downloaded">Downloaded</string>
+    <string name="setup_model_active">Downloaded · Active</string>
+    <string name="setup_model_activating">Downloaded · Activating…</string>
+    <string name="setup_download_model">Download</string>
+    <string name="setup_use_model">Use</string>
     <string name="setup_download_failed">Download failed. Try again.</string>
+    <string name="setup_use_model_failed">Could not activate this model. Try again.</string>
 
     <string name="ime_subtype_voice_en">English (voice)</string>
     <string name="ime_cd_back">Back to previous keyboard</string>

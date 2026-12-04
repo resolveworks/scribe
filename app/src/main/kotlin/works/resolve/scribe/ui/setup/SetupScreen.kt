@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -25,23 +26,24 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import works.resolve.scribe.ModelSetupError
+import works.resolve.scribe.ModelSetupOperation
+import works.resolve.scribe.ModelSetupState
 import works.resolve.scribe.R
+import works.resolve.scribe.SpeechModel
 import works.resolve.scribe.ui.theme.ScribeTheme
-
-/** Setup state of the speech-model download, driven by [MainActivity]. */
-enum class ModelState { NOT_DOWNLOADED, DOWNLOADING, DOWNLOADED, FAILED }
 
 // TopAppBar is @ExperimentalMaterial3Api in stable 1.4.0; stable from 1.5.0-alpha23.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SetupScreen(
+internal fun SetupScreen(
     imeEnabled: Boolean,
     micGranted: Boolean,
-    modelState: ModelState,
-    downloadProgress: Float?,
+    models: ModelSetupState,
     onOpenImeSettings: () -> Unit,
     onRequestMicPermission: () -> Unit,
-    onDownloadModel: () -> Unit,
+    onDownloadModel: (SpeechModel) -> Unit,
+    onUseModel: (SpeechModel) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -99,29 +101,6 @@ fun SetupScreen(
                 done = micGranted
             )
 
-            SetupStep(
-                headline = stringResource(R.string.setup_download_model),
-                status = when (modelState) {
-                    ModelState.DOWNLOADED -> stringResource(
-                        R.string.setup_model_status,
-                        stringResource(R.string.setup_status_yes)
-                    )
-
-                    ModelState.DOWNLOADING -> stringResource(R.string.setup_model_downloading)
-
-                    ModelState.FAILED -> stringResource(R.string.setup_download_failed)
-
-                    ModelState.NOT_DOWNLOADED -> stringResource(
-                        R.string.setup_model_status,
-                        stringResource(R.string.setup_status_no)
-                    )
-                },
-                iconRes = R.drawable.download_24,
-                done = modelState == ModelState.DOWNLOADED
-            )
-
-            Spacer(Modifier.height(8.dp))
-
             if (!imeEnabled) {
                 Button(
                     onClick = onOpenImeSettings,
@@ -142,33 +121,71 @@ fun SetupScreen(
                     Text(stringResource(R.string.setup_grant_mic))
                 }
             }
-            if (modelState == ModelState.DOWNLOADING) {
-                val progress = downloadProgress
-                if (progress != null) {
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    )
-                }
-            } else if (modelState != ModelState.DOWNLOADED) {
-                Button(
-                    onClick = onDownloadModel,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    Text(stringResource(R.string.setup_download_model))
-                }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.setup_models_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            for (model in SpeechModel.entries) {
+                val installed = model in models.installed
+                ModelRow(
+                    model = model,
+                    models = models,
+                    onAction = { if (installed) onUseModel(model) else onDownloadModel(model) }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ModelRow(model: SpeechModel, models: ModelSetupState, onAction: () -> Unit) {
+    val installed = model in models.installed
+    val active = models.active == model
+    val operation = models.operation?.takeIf { it.model == model }
+    val progress = operation?.downloadPercent
+    val actionLabel = if (installed) R.string.setup_use_model else R.string.setup_download_model
+    val status = when {
+        models.loading -> stringResource(R.string.setup_models_loading)
+        progress != null -> stringResource(R.string.setup_model_downloading, progress)
+        operation != null -> stringResource(R.string.setup_model_activating)
+        active -> stringResource(R.string.setup_model_active)
+        installed -> stringResource(R.string.setup_model_downloaded)
+        else -> stringResource(R.string.setup_model_not_downloaded)
+    }
+    val error = when (models.errors[model]) {
+        ModelSetupError.DOWNLOAD -> stringResource(R.string.setup_download_failed)
+        ModelSetupError.SELECTION -> stringResource(R.string.setup_use_model_failed)
+        null -> null
+    }
+    ListItem(
+        headlineContent = { Text(stringResource(model.nameRes)) },
+        supportingContent = {
+            Column {
+                Text(stringResource(R.string.setup_model_size, model.sizeMb))
+                Text(status)
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        trailingContent = if (!models.loading && !active && operation == null) {
+            {
+                OutlinedButton(onClick = onAction, enabled = models.operation == null) {
+                    Text(stringResource(actionLabel))
+                }
+            }
+        } else {
+            null
+        }
+    )
+    if (progress != null) {
+        LinearProgressIndicator(
+            progress = { progress / 100f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        )
     }
 }
 
@@ -205,45 +222,18 @@ private fun SetupStep(headline: String, status: String, @DrawableRes iconRes: In
 private fun SetupScreenPreview() {
     ScribeTheme {
         SetupScreen(
-            imeEnabled = false,
-            micGranted = false,
-            modelState = ModelState.NOT_DOWNLOADED,
-            downloadProgress = null,
-            onOpenImeSettings = {},
-            onRequestMicPermission = {},
-            onDownloadModel = {}
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun SetupScreenDownloadingPreview() {
-    ScribeTheme {
-        SetupScreen(
             imeEnabled = true,
             micGranted = true,
-            modelState = ModelState.DOWNLOADING,
-            downloadProgress = 0.4f,
+            models = ModelSetupState(
+                loading = false,
+                installed = setOf(SpeechModel.ZIPFORMER_20M),
+                active = SpeechModel.ZIPFORMER_20M,
+                operation = ModelSetupOperation(SpeechModel.ZIPFORMER2, 40)
+            ),
             onOpenImeSettings = {},
             onRequestMicPermission = {},
-            onDownloadModel = {}
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun SetupScreenAllSetPreview() {
-    ScribeTheme {
-        SetupScreen(
-            imeEnabled = true,
-            micGranted = true,
-            modelState = ModelState.DOWNLOADED,
-            downloadProgress = null,
-            onOpenImeSettings = {},
-            onRequestMicPermission = {},
-            onDownloadModel = {}
+            onDownloadModel = {},
+            onUseModel = {}
         )
     }
 }
