@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 //
 // Pure math for the mic-volume visualization. Kept free of Android object
 // graphs so it is trivially unit-testable; the capture side feeds it raw
-// PCM 16-bit chunks and the UI gets a smooth 0..1 loudness value.
+// float PCM chunks and the UI gets a smooth 0..1 loudness value.
 //
 
 /**
@@ -21,23 +21,13 @@ import kotlin.math.sqrt
  */
 internal object AudioLevels {
 
-    /**
-     * Root-mean-square of [samples] normalized to [-1, 1] (each sample is
-     * divided by `Short.MAX_VALUE`). Empty input yields 0f.
-     */
-    internal fun rms(samples: ShortArray): Float {
-        if (samples.isEmpty()) return 0f
-        var sum = 0.0
-        for (s in samples) {
-            val v = s / Short.MAX_VALUE.toDouble()
-            sum += v * v
-        }
-        return sqrt(sum / samples.size).toFloat()
+    /** Root-mean-square of normalized float PCM. Empty input yields 0f. */
+    internal fun rms(samples: FloatArray): Float = if (samples.isEmpty()) {
+        0f
+    } else {
+        sqrt(samples.sumOf { it.toDouble() * it } / samples.size).toFloat()
     }
 
-    /**
-     * Perceptual loudness mapping `1 - 0.1^(24 * rms)`, coerced into
-     * 0f..1f so negative or NaN input cannot escape the range.
-     */
+    /** Perceptual loudness mapping `1 - 0.1^(24 * rms)`, clamped to 0f..1f. */
     internal fun magnitudeOf(rms: Float): Float = (1f - 0.1f.pow(24f * rms)).coerceIn(0f, 1f)
 }

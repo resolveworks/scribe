@@ -8,25 +8,24 @@ class AudioLevelsTest {
 
     @Test
     fun silenceIsZeroAllTheWayThrough() {
-        val rms = AudioLevels.rms(ShortArray(1024))
+        val rms = AudioLevels.rms(FloatArray(1024))
         assertEquals(0f, rms, 0f)
         assertEquals(0f, AudioLevels.magnitudeOf(rms), 1e-6f)
     }
 
     @Test
     fun fullScaleSquareWaveSaturates() {
-        val samples = ShortArray(1024) { if (it % 2 == 0) 32767 else -32767 }
+        val samples = floatArrayOf(1f, -1f)
         val rms = AudioLevels.rms(samples)
         assertEquals(1f, rms, 1e-4f)
         assertEquals(1f, AudioLevels.magnitudeOf(rms), 1e-4f)
     }
 
     @Test
-    fun tenPercentAmplitudeLandsMidScale() {
-        val samples = ShortArray(1024) { 3276 }
-        val rms = AudioLevels.rms(samples)
-        assertEquals(3276f / 32767f, rms, 1e-4f) // ≈ 0.0999
-        // 1 - 0.1^(24 * 0.0999) = 1 - 0.1^2.4 ≈ 0.996: the curve is already
+    fun tenPercentAmplitudeIsNearSaturation() {
+        val rms = AudioLevels.rms(floatArrayOf(0.1f, -0.1f))
+        assertEquals(0.1f, rms, 1e-6f)
+        // 1 - 0.1^(24 * 0.1) = 1 - 0.1^2.4 ≈ 0.996: the curve is already
         // near saturation at a tenth of full scale — that is the point.
         assertEquals(0.996f, AudioLevels.magnitudeOf(rms), 0.01f)
         // The ≈0.42 mark sits at one percent amplitude instead.
@@ -47,7 +46,7 @@ class AudioLevelsTest {
 
     @Test
     fun emptyWindowHasZeroRms() {
-        assertEquals(0f, AudioLevels.rms(ShortArray(0)), 0f)
+        assertEquals(0f, AudioLevels.rms(floatArrayOf()), 0f)
     }
 
     @Test

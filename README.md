@@ -29,8 +29,7 @@ general-purpose keyboard.
 2. Enable it in Android's keyboard settings.
 3. Grant microphone permission.
 4. Search the model picker and download a model. The first download becomes
-   active automatically. The first non-streaming install also downloads the
-   shared Silero voice activity model.
+   active automatically.
 5. Select Scribe as the current keyboard and start speaking.
 
 To switch models, open Scribe's setup app, download the other model if needed,
@@ -41,7 +40,8 @@ model downloads; both recognition modes and model switching work without it.
 The picker uses the CPU presets bundled in Sherpa's Android library. Scribe
 downloads each archive directly from Sherpa's official `asr-models` release
 on GitHub and checks the archive before installing it. Browsing the presets
-and switching between installed models work offline.
+and switching between installed models work offline. Silero VAD, which detects
+speech boundaries for non-streaming models, is bundled with the app.
 
 ## Privacy
 

@@ -27,9 +27,7 @@ internal object SpeechModels {
 
     fun directory(context: Context, model: SpeechModel): File = File(root(context), model.id)
 
-    fun vadFile(context: Context): File = File(root(context), SherpaPresets.vadName)
-
-    /** Returns the explicit selection only if the model and its dependencies are installed. */
+    /** Returns the explicit selection only if the model is installed. */
     fun selectedModel(context: Context): SpeechModel? = try {
         readSelection(context)
     } catch (_: IOException) {
@@ -46,7 +44,7 @@ internal object SpeechModels {
     }
 
     fun isInstalled(context: Context, model: SpeechModel): Boolean =
-        hasModelFiles(directory(context, model), model) && (model.streaming || hasVad(context))
+        hasModelFiles(directory(context, model), model)
 
     // Assets are verified before atomic publication; the IME only checks local completeness.
     private fun hasModelFiles(directory: File, model: SpeechModel): Boolean =
@@ -54,11 +52,6 @@ internal object SpeechModels {
             val file = File(directory, path)
             file.isFile || (file.isDirectory && file.list()?.isNotEmpty() == true)
         }
-
-    private fun hasVad(context: Context): Boolean {
-        val file = vadFile(context)
-        return file.isFile && file.length() > 0
-    }
 
     fun select(context: Context, model: SpeechModel, onlyIfNoneActive: Boolean = false) {
         if (onlyIfNoneActive && readSelection(context) != null) return
@@ -88,10 +81,6 @@ internal object SpeechModels {
             throw IOException("Cannot create model staging directory")
         }
         try {
-            val needsVad = !model.streaming && !hasVad(context)
-            val stagedVad = File(staging, "vad.onnx")
-            if (needsVad) downloadAsset(SherpaPresets.vadName, stagedVad)
-
             var lastProgress: ModelInstallProgress? = null
             fun report(phase: ModelInstallPhase, percent: Int) {
                 if (lastProgress?.phase == phase && lastProgress?.percent == percent) return
@@ -115,12 +104,11 @@ internal object SpeechModels {
             if (!hasModelFiles(payload, model)) throw IOException("Incomplete model archive")
             report(ModelInstallPhase.UNPACK, 100)
 
-            if (needsVad) Files.move(stagedVad.toPath(), vadFile(context).toPath(), ATOMIC_MOVE)
             val destination = directory(context, model)
             if (!destination.deleteRecursively()) {
                 throw IOException("Cannot replace incomplete model")
             }
-            // Publish all required model files together, after the shared dependency exists.
+            // Publish all required model files together.
             Files.move(payload.toPath(), destination.toPath(), ATOMIC_MOVE)
         } finally {
             staging.deleteRecursively()
@@ -182,7 +170,7 @@ internal object SpeechModels {
         return components.drop(1).joinToString("/")
     }
 
-    private fun downloadAsset(name: String, destination: File, onPercent: (Int) -> Unit = {}) {
+    private fun downloadAsset(name: String, destination: File, onPercent: (Int) -> Unit) {
         val url = URI(
             "https",
             "github.com",

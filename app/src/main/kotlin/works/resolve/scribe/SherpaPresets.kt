@@ -12,8 +12,6 @@ import com.k2fsa.sherpa.onnx.getVadModelConfig
 internal object SherpaPresets {
     private val pathComponent = Regex("[\\w.-]+")
 
-    val vadName: String by lazy { sileroVad().sileroVadModelConfig.model }
-
     val models: List<SpeechModel> by lazy {
         (presets(::online) + presets(::offline))
             // Some archives have both full-precision and int8 presets; prefer int8 on mobile.

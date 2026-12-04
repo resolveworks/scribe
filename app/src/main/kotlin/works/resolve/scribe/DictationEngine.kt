@@ -2,6 +2,7 @@ package works.resolve.scribe
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.AssetManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -13,7 +14,6 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.util.concurrent.LinkedBlockingQueue
 import works.resolve.scribe.ime.AudioLevels
 
@@ -21,13 +21,14 @@ import works.resolve.scribe.ime.AudioLevels
  * One loaded Sherpa recognizer (with VAD for offline models) and at most one
  * microphone session. The caller's serialized worker owns load/start/stop/close.
  * During a session only the decoder calls Sherpa; stop joins it before release.
- * Events carry the session ID and are delivered on the main thread.
+ * Events carry the session ID and are delivered on the main thread. Streaming
+ * results also carry a segment ID, shared by its partials and final.
  */
 internal class DictationEngine(
     private val context: Context,
     private val onReady: (Long) -> Unit,
-    private val onPartial: (Long, String) -> Unit,
-    private val onFinal: (Long, String) -> Unit,
+    private val onPartial: (Long, Long, String) -> Unit,
+    private val onFinal: (Long, Long?, String) -> Unit,
     private val onError: (Long) -> Unit,
     private val onLevel: (Long, Float) -> Unit
 ) {
@@ -44,12 +45,7 @@ internal class DictationEngine(
         val directory = SpeechModels.directory(context, model)
         backend = when (val config = model.config(directory)) {
             is SherpaConfig.Online -> Backend.Online(config.value)
-
-            is SherpaConfig.Offline -> {
-                val vadConfig = SherpaPresets.sileroVad()
-                vadConfig.sileroVadModelConfig.model = SpeechModels.vadFile(context).absolutePath
-                Backend.Offline(config.value, vadConfig)
-            }
+            is SherpaConfig.Offline -> Backend.Offline(config.value, context.assets)
         }
         loadedModel = model
     }
@@ -120,15 +116,15 @@ internal class DictationEngine(
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             main.post { onReady(session.id) }
 
-            val samples = ShortArray(READ_SAMPLES)
+            val samples = FloatArray(READ_SAMPLES)
             while (session.record) {
-                val read = recorder.read(samples, 0, samples.size)
+                val read = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
                 check(read > 0) { "Microphone read failed" }
                 // Bound lag instead of keeping an ever-growing audio backlog.
                 // This producer reserves the last slot for the end marker.
                 check(session.audio.remainingCapacity() > 1) { "Recognition fell behind" }
-                session.audio.add(FloatArray(read) { samples[it] / 32768f })
-                val chunk = if (read == samples.size) samples else samples.copyOf(read)
+                val chunk = samples.copyOf(read)
+                session.audio.add(chunk)
                 val level = AudioLevels.magnitudeOf(AudioLevels.rms(chunk))
                 main.post { onLevel(session.id, level) }
             }
@@ -167,6 +163,7 @@ internal class DictationEngine(
     private fun decodeOnline(session: Session, recognizer: OnlineRecognizer) {
         recognizer.createStream().use { stream ->
             var lastPartial = ""
+            var segmentId = 0L
             var hasAudio = false
             consumeAudio(session) { audio ->
                 stream.acceptWaveform(audio, SAMPLE_RATE)
@@ -175,14 +172,16 @@ internal class DictationEngine(
 
                 decodeReady(recognizer, stream)
                 val text = recognizer.getResult(stream).text.trim()
+                val currentSegment = segmentId
                 if (recognizer.isEndpoint(stream)) {
                     if (text.isNotEmpty() || lastPartial.isNotEmpty()) {
-                        main.post { onFinal(session.id, text) }
+                        main.post { onFinal(session.id, currentSegment, text) }
                     }
                     recognizer.reset(stream)
+                    segmentId++
                     lastPartial = ""
                 } else if (text != lastPartial) {
-                    main.post { onPartial(session.id, text) }
+                    main.post { onPartial(session.id, currentSegment, text) }
                     lastPartial = text
                 }
             }
@@ -193,7 +192,8 @@ internal class DictationEngine(
                 decodeReady(recognizer, stream)
                 val text = recognizer.getResult(stream).text.trim()
                 if (text.isNotEmpty() || lastPartial.isNotEmpty()) {
-                    main.post { onFinal(session.id, text) }
+                    val currentSegment = segmentId
+                    main.post { onFinal(session.id, currentSegment, text) }
                 }
             }
         }
@@ -229,7 +229,7 @@ internal class DictationEngine(
                 recognizer.decode(stream)
                 if (session.drain) {
                     val text = recognizer.getResult(stream).text.trim()
-                    if (text.isNotEmpty()) main.post { onFinal(session.id, text) }
+                    if (text.isNotEmpty()) main.post { onFinal(session.id, null, text) }
                 }
             }
         }
@@ -244,10 +244,10 @@ internal class DictationEngine(
             override fun release() = recognizer.release()
         }
 
-        class Offline(config: OfflineRecognizerConfig, vadConfig: VadModelConfig) : Backend {
+        class Offline(config: OfflineRecognizerConfig, assets: AssetManager) : Backend {
             val recognizer = OfflineRecognizer(config = config)
             val vad = try {
-                Vad(config = vadConfig)
+                Vad(assetManager = assets, config = SherpaPresets.sileroVad())
             } catch (failure: Throwable) {
                 recognizer.release()
                 throw failure
@@ -279,9 +279,9 @@ internal class DictationEngine(
     private companion object {
         const val SAMPLE_RATE = 16000
         const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
-        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
+        const val ENCODING = AudioFormat.ENCODING_PCM_FLOAT
         const val READ_SAMPLES = 512 // ~32 ms at 16 kHz
-        const val MIN_BUFFER_BYTES = 2048
+        const val MIN_BUFFER_BYTES = 2 * READ_SAMPLES * Float.SIZE_BYTES
         const val ONLINE_QUEUE_CHUNKS = 96 // ~3 s of input
         const val OFFLINE_QUEUE_CHUNKS = 384 // ~12 s of input
 
