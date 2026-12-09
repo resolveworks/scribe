@@ -17,7 +17,7 @@ the device.
 - Multilingual dictation, depending on the selected model
 - A curated streaming Sherpa-ONNX model catalogue, including Mandarin–English X-ASR
 - Delete, enter, and return-to-previous-keyboard controls
-- Android 16 (API 36) or newer (ARM64)
+- Android 13 (API 33) or newer (ARM64)
 - No transcript history, cloud services, or conventional keyboard
 
 This is an intentionally minimal, personal-use project rather than a polished

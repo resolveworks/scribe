@@ -54,9 +54,6 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Hard rules
 
-- **Android 16 (API 36) floor** (minSdk = 36; compileSdk = targetSdk =
-  newest). No compatibility branches, `Build.VERSION` guards, or lowering
-  minSdk below 36.
 - **Toolchain stays bleeding-edge.** Never downgrade AGP, Kotlin, Gradle,
   or libraries to fix something — find the current-API way.
 - **Never call Sherpa on the main thread.** Load/release native recognizers

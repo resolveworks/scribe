@@ -11,12 +11,12 @@ android {
 
     defaultConfig {
         applicationId = "works.resolve.scribe"
-        minSdk = 36
+        minSdk = 33
         targetSdk = 37
         versionCode = 6
         versionName = "0.3.1"
 
-        // Single 64-bit ARM ABI: minSdk 36 means every install target is arm64.
+        // Keep the APK small by shipping native libraries only for ARM64.
         ndk {
             abiFilters += "arm64-v8a"
         }
