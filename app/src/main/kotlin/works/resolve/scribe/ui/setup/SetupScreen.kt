@@ -58,6 +58,7 @@ internal fun SetupScreen(
     models: ModelSetupState,
     onOpenImeSettings: () -> Unit,
     onRequestMicPermission: () -> Unit,
+    onOpenVoiceInputSettings: () -> Unit,
     onDownloadModel: (SpeechModel) -> Unit,
     onUseModel: (SpeechModel) -> Unit,
     modifier: Modifier = Modifier
@@ -140,6 +141,12 @@ internal fun SetupScreen(
                         ) {
                             Text(stringResource(R.string.setup_grant_mic))
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenVoiceInputSettings,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    ) {
+                        Text(stringResource(R.string.setup_voice_input))
                     }
                 }
             }
@@ -372,6 +379,7 @@ private fun SetupScreenPreview() {
             ),
             onOpenImeSettings = {},
             onRequestMicPermission = {},
+            onOpenVoiceInputSettings = {},
             onDownloadModel = {},
             onUseModel = {}
         )

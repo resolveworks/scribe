@@ -3,13 +3,14 @@
     <string name="ime_name">Scribe</string>
 
     <string name="setup_title">Set up Scribe</string>
-    <string name="setup_body">An on-device voice keyboard. Your speech never leaves this device.</string>
+    <string name="setup_body">Scribe recognizes speech on this device. Enable the keyboard if you want to dictate into other text fields.</string>
     <string name="setup_ime_status">Keyboard enabled: %1$s</string>
     <string name="setup_permission_status">Microphone access: %1$s</string>
     <string name="setup_status_yes">yes</string>
     <string name="setup_status_no">no</string>
     <string name="setup_enable_ime">Enable keyboard</string>
     <string name="setup_grant_mic">Allow microphone</string>
+    <string name="setup_voice_input">Set up voice input</string>
     <string name="setup_models_title">Speech models</string>
     <string name="setup_language">Language</string>
     <string name="setup_languages_all">All languages</string>

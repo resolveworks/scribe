@@ -1,10 +1,12 @@
 package works.resolve.scribe
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -46,6 +48,7 @@ class MainActivity : ComponentActivity() {
                     models = models,
                     onOpenImeSettings = ::openImeSettings,
                     onRequestMicPermission = ::requestMicPermission,
+                    onOpenVoiceInputSettings = ::openVoiceInputSettings,
                     onDownloadModel = { ModelSetup.download(this, it) },
                     onUseModel = { ModelSetup.use(this, it) }
                 )
@@ -56,15 +59,29 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         imeEnabled = isImeEnabled(this)
-        micGranted = isMicGranted(this)
+        micGranted = hasMicPermission()
     }
 
     private fun openImeSettings() {
         startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
     }
 
+    private fun openVoiceInputSettings() {
+        // AOSP opens Languages & region (which contains Speech) for this action from Android 17.
+        // On earlier releases the same action can open just the language list.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            try {
+                startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS))
+                return
+            } catch (_: ActivityNotFoundException) {
+                // This device only exposes the main Settings entry point.
+            }
+        }
+        startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+
     private fun requestMicPermission() {
-        if (isMicGranted(this)) return
+        if (hasMicPermission()) return
         if (micPermissionDialogSuppressed()) {
             // Permanently denied: the system will never show the dialog
             // again, so route to this app's page in system settings, where
@@ -98,7 +115,7 @@ class MainActivity : ComponentActivity() {
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            micGranted = granted || isMicGranted(this)
+            micGranted = granted || hasMicPermission()
             if (!micGranted && micPermissionDialogSuppressed()) {
                 // The dialog was suppressed and the request returned instantly
                 // denied; the only path forward is the system settings page.
@@ -113,9 +130,8 @@ class MainActivity : ComponentActivity() {
             context.getSystemService(InputMethodManager::class.java)
                 ?.enabledInputMethodList
                 ?.any { it.packageName == context.packageName } == true
-
-        fun isMicGranted(context: Context): Boolean =
-            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
     }
 }
+
+internal fun Context.hasMicPermission(): Boolean =
+    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

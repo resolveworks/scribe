@@ -1,8 +1,6 @@
 package works.resolve.scribe
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
@@ -42,20 +40,20 @@ class ScribeInputMethodService :
 
     private val main = Handler(Looper.getMainLooper())
     private val engine = DictationEngine
-    private val engineCallbacks = DictationEngine.Callbacks(
-        onReady = ::onEngineReady,
-        onPartial = ::onPartialText,
-        onFinal = ::onFinalLine,
-        onError = ::onEngineError,
-        onLevel = ::onMicLevel
-    )
     private var destroyed = false
     private var inputViewActive = false
 
-    private class EditorSession(val id: Long, val connection: InputConnection) {
+    private inner class EditorSession(val connection: InputConnection, fromMic: Boolean) {
         // Editing state is only accessed on the main thread.
         val edits = DictationEdits()
         var pendingSeparator: String? = null
+        val request = DictationEngine.Request(
+            onReady = { onEngineReady(this) },
+            onPartial = { segment, text -> onPartialText(this, segment, text) },
+            onFinal = { segment, text -> onFinalLine(this, segment, text) },
+            onError = { failure -> onEngineError(this, failure, fromMic) },
+            onLevel = { level -> onMicLevel(this, level) }
+        )
     }
 
     /** The worker checks this before starting capture after a blocking model load. */
@@ -63,7 +61,6 @@ class ScribeInputMethodService :
 
     /** A hidden keyboard may flush into the same editor until the next input/view starts. */
     private var finishingSession: EditorSession? = null
-    private var nextSessionId = 0L
 
     private var dictationState by mutableStateOf(DictationState.IDLE)
 
@@ -172,18 +169,16 @@ class ScribeInputMethodService :
 
     // -- Prerequisites --------------------------------------------------------
 
-    /** The IME never requests microphone permission itself. */
-    private fun micPermissionGranted(): Boolean =
-        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
     /**
      * A setup-fixable prerequisite (model or microphone permission) is
      * missing. The first time, setup is pushed at the point of use; if the
      * user already saw setup and came back without fixing things, silently
      * return to their previous keyboard.
      */
-    private fun handlePrerequisitesMissing() {
-        if (!setupPromptShown) {
+    private fun handlePrerequisitesMissing(fromMic: Boolean) {
+        if (fromMic) {
+            openSetupScreen()
+        } else if (!setupPromptShown) {
             setupPromptShown = true
             openSetupScreen()
         } else {
@@ -208,30 +203,15 @@ class ScribeInputMethodService :
         // A quick reopen must not let the previous session edit this field.
         clearPartial(finishingSession)
         finishingSession = null
-        val session = EditorSession(++nextSessionId, connection)
+        if (!hasMicPermission()) {
+            handlePrerequisitesMissing(fromMic)
+            return
+        }
+        val session = EditorSession(connection, fromMic)
         activeSession = session
         dictationState = DictationState.LOADING
         engine.worker.execute {
-            if (activeSession !== session) return@execute
-            val model = SpeechModels.selectedModel(this)
-            if (model == null || !micPermissionGranted()) {
-                main.post {
-                    if (activeSession !== session) return@post
-                    activeSession = null
-                    dictationState = DictationState.IDLE
-                    if (fromMic) openSetupScreen() else handlePrerequisitesMissing()
-                }
-                return@execute
-            }
-            try {
-                engine.start(applicationContext, model, session.id, engineCallbacks) {
-                    activeSession === session
-                }
-            } catch (_: Exception) {
-                main.post { onEngineError(session.id) }
-            } catch (_: LinkageError) {
-                main.post { onEngineError(session.id) }
-            }
+            engine.start(applicationContext, session.request) { activeSession === session }
         }
     }
 
@@ -249,7 +229,7 @@ class ScribeInputMethodService :
         if (stopping == null) return
         // The shared worker must finish this session even if the IME is being destroyed.
         engine.worker.execute {
-            engine.stop(keepTrailingText)
+            engine.stop(stopping.request, keepTrailingText)
             if (keepTrailingText) {
                 // The decoder has posted any remaining finals before stop returns.
                 main.post {
@@ -262,18 +242,17 @@ class ScribeInputMethodService :
         }
     }
 
-    private fun onEngineReady(id: Long) {
-        if (activeSession?.id != id) return
+    private fun onEngineReady(session: EditorSession) {
+        if (activeSession !== session) return
         dictationState = DictationState.LISTENING
         inputComposeView?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
 
     // -- Recognition output ---------------------------------------------------
 
-    private fun onPartialText(id: Long, segmentId: Long, text: String) {
-        val session = activeSession ?: return
+    private fun onPartialText(session: EditorSession, segmentId: Long, text: String) {
         val connection = session.connection
-        if (session.id != id || connection !== currentInputConnection) return
+        if (activeSession !== session || connection !== currentInputConnection) return
         if (!session.edits.accepts(segmentId)) return
         if (text.isEmpty()) {
             clearPartial(session)
@@ -283,11 +262,10 @@ class ScribeInputMethodService :
         }
     }
 
-    private fun onFinalLine(id: Long, segmentId: Long, text: String) {
-        val session = activeSession ?: finishingSession ?: return
+    private fun onFinalLine(session: EditorSession, segmentId: Long, text: String) {
+        if ((activeSession ?: finishingSession) !== session) return
         val connection = session.connection
-        if (session.id != id || connection !== currentInputConnection) return
-        if (!session.edits.accepts(segmentId)) return
+        if (connection !== currentInputConnection || !session.edits.accepts(segmentId)) return
         if (text.isEmpty()) {
             clearPartial(session)
         } else {
@@ -312,16 +290,24 @@ class ScribeInputMethodService :
         ?: TextJoining.leadingSeparator(session.connection.getTextBeforeCursor(1, 0))
             .also { session.pendingSeparator = it }
 
-    private fun onMicLevel(id: Long, level: Float) {
-        if (activeSession?.id == id && dictationState == DictationState.LISTENING) {
+    private fun onMicLevel(session: EditorSession, level: Float) {
+        if (activeSession === session && dictationState == DictationState.LISTENING) {
             micLevel = level
         }
     }
 
-    private fun onEngineError(id: Long) {
-        if (activeSession?.id != id) return
+    private fun onEngineError(
+        session: EditorSession,
+        failure: DictationEngine.Failure,
+        fromMic: Boolean
+    ) {
+        if (activeSession !== session) return
         stopDictation(keepTrailingText = false)
-        dictationState = DictationState.FAILED
+        if (failure == DictationEngine.Failure.NO_MODEL) {
+            handlePrerequisitesMissing(fromMic)
+        } else {
+            dictationState = DictationState.FAILED
+        }
     }
 
     // -- Editing keys --------------------------------------------------------
