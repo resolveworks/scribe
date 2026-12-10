@@ -47,6 +47,17 @@ runtimes, non-voice keyboards, transcript history, cloud services.
 
 Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
+## Release
+
+Increment `versionCode` and set `versionName` in `app/build.gradle.kts` in a
+version-bump commit on `main`. Tag that commit `v<versionName>`, push `main`
+and the tag, then publish the GitHub release. Publishing triggers
+`.github/workflows/release.yml`, which builds, signs, and uploads the APK.
+
+Once GitHub confirms the release is published, report it and share the release
+link. Do not wait for or poll GitHub Actions or the APK upload unless explicitly
+asked. The signed APK may not be available yet.
+
 ## Authoritative references
 
 - [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) — use the Kotlin API
