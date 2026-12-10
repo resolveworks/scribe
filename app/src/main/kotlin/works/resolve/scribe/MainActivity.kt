@@ -55,7 +55,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        imeEnabled = isImeEnabled(this)
+        imeEnabled = getSystemService(InputMethodManager::class.java)
+            ?.enabledInputMethodList
+            ?.any { it.packageName == packageName } == true
         micGranted = hasMicPermission()
     }
 
@@ -108,11 +110,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val KEY_MIC_ASKED = "mic_asked_before"
-
-        fun isImeEnabled(context: Context): Boolean =
-            context.getSystemService(InputMethodManager::class.java)
-                ?.enabledInputMethodList
-                ?.any { it.packageName == context.packageName } == true
     }
 }
 

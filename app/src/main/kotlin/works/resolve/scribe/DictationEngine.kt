@@ -28,10 +28,11 @@ internal object DictationEngine {
         val onFinal: (Long, String) -> Unit,
         val onError: (Failure) -> Unit,
         // The IME can turn off visual metering without restarting capture.
-        @Volatile var onLevel: ((Float) -> Unit)? = null
+        @Volatile var onLevel: ((Float) -> Unit)?
     )
 
-    enum class Failure { BUSY, NO_MODEL, AUDIO, PERMISSION, RECOGNIZER }
+    // Only a missing model needs a different response from the keyboard.
+    enum class Failure { NO_MODEL, FAILED }
 
     val worker: Executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -41,7 +42,7 @@ internal object DictationEngine {
     fun start(context: Context, request: Request, isCurrent: () -> Boolean) {
         if (!isCurrent()) return
         if (session != null) {
-            main.post { request.onError(Failure.BUSY) }
+            main.post { request.onError(Failure.FAILED) }
             return
         }
         try {
@@ -57,9 +58,9 @@ internal object DictationEngine {
             // A model load can outlast the request. Keep it warm without opening the mic.
             if (isCurrent()) startSession(context, recognizer, request)
         } catch (_: Exception) {
-            main.post { request.onError(Failure.RECOGNIZER) }
+            main.post { request.onError(Failure.FAILED) }
         } catch (_: LinkageError) {
-            main.post { request.onError(Failure.RECOGNIZER) }
+            main.post { request.onError(Failure.FAILED) }
         }
     }
 
@@ -89,10 +90,10 @@ internal object DictationEngine {
         session = null
     }
 
-    private fun fail(session: Session, failure: Failure) {
+    private fun fail(session: Session) {
         session.drain = false
         session.record = false
-        main.post { session.request.onError(failure) }
+        main.post { session.request.onError(Failure.FAILED) }
     }
 
     // The IME checks permission before starting; revocation routes to onError.
@@ -134,10 +135,8 @@ internal object DictationEngine {
                     main.post { onLevel(level) }
                 }
             }
-        } catch (_: SecurityException) {
-            if (session.record) fail(session, Failure.PERMISSION)
         } catch (_: Exception) {
-            if (session.record) fail(session, Failure.AUDIO)
+            if (session.record) fail(session)
         } finally {
             try {
                 recorder?.release()
@@ -151,9 +150,9 @@ internal object DictationEngine {
         try {
             decodeOnline(session, session.recognizer)
         } catch (_: Exception) {
-            if (session.drain) fail(session, Failure.RECOGNIZER)
+            if (session.drain) fail(session)
         } catch (_: LinkageError) {
-            if (session.drain) fail(session, Failure.RECOGNIZER)
+            if (session.drain) fail(session)
         }
     }
 
