@@ -37,6 +37,10 @@ Scribe's process alive. Switching away stops dictation and closes the microphone
 returning starts a fresh session. If Android reclaims the process, the next
 session loads the model again.
 
+Turn on **Remove animations** in Android's accessibility settings to hide the
+keyboard's live microphone halo. The microphone icon still shows its status,
+and dictation and live text updates work as usual.
+
 To switch models, open Scribe's setup app, download the other model if needed,
 and tap **Use**. Installed models stay on the device. The new selection takes
 effect the next time the keyboard opens. Internet access is needed only for

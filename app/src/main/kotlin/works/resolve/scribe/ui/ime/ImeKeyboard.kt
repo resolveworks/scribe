@@ -34,7 +34,7 @@ internal enum class DictationState { IDLE, LOADING, LISTENING, FAILED }
 @Composable
 internal fun ImeKeyboard(
     state: DictationState,
-    level: Float,
+    level: Float?,
     onBack: () -> Unit,
     onDelete: () -> Unit,
     onMicClick: () -> Unit,
@@ -108,11 +108,11 @@ private fun KeyboardKey(@DrawableRes iconRes: Int, description: String, onClick:
  *
  * A translucent halo behind the button reflects the live input level
  * while listening (0..1), rendered directly from fresh capture levels;
- * the engine drives it to 0 otherwise, so the halo shrinks back to
- * barely peeking past the button.
+ * a zero level leaves it barely peeking past the button. A null level
+ * removes the halo entirely when Android animations are disabled.
  */
 @Composable
-private fun MicControl(state: DictationState, level: Float, onClick: () -> Unit) {
+private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit) {
     val listening = state == DictationState.LISTENING
     val loading = state == DictationState.LOADING
     val description = stringResource(
@@ -123,11 +123,13 @@ private fun MicControl(state: DictationState, level: Float, onClick: () -> Unit)
             else -> R.string.ime_cd_mic_start
         }
     )
-    val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-    val haloRadius = (40 + 28 * level).dp
     Box {
-        Canvas(modifier = Modifier.size(72.dp)) {
-            drawCircle(color = haloColor, radius = haloRadius.toPx())
+        if (level != null) {
+            val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            val haloRadius = (40 + 28 * level).dp
+            Canvas(modifier = Modifier.size(72.dp)) {
+                drawCircle(color = haloColor, radius = haloRadius.toPx())
+            }
         }
         FilledIconButton(
             onClick = onClick,

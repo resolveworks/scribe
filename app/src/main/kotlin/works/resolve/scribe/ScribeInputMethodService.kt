@@ -1,9 +1,11 @@
 package works.resolve.scribe
 
 import android.content.Intent
+import android.database.ContentObserver
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
@@ -47,12 +49,13 @@ class ScribeInputMethodService :
         // Editing state is only accessed on the main thread.
         val edits = DictationEdits()
         var pendingSeparator: String? = null
+        val levelListener: (Float) -> Unit = { level -> onMicLevel(this, level) }
         val request = DictationEngine.Request(
             onReady = { onEngineReady(this) },
             onPartial = { segment, text -> onPartialText(this, segment, text) },
             onFinal = { segment, text -> onFinalLine(this, segment, text) },
             onError = { failure -> onEngineError(this, failure, fromMic) },
-            onLevel = { level -> onMicLevel(this, level) }
+            onLevel = levelListener.takeIf { micLevel != null }
         )
     }
 
@@ -64,8 +67,12 @@ class ScribeInputMethodService :
 
     private var dictationState by mutableStateOf(DictationState.IDLE)
 
-    /** Live mic loudness 0..1; main-thread only, rendered by the input view. */
-    private var micLevel by mutableStateOf(0f)
+    /** Live mic loudness 0..1, or null when system animations are off. Main-thread only. */
+    private var micLevel by mutableStateOf<Float?>(null)
+
+    private val animatorScaleObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) = updateMicActivity()
+    }
 
     /** If setup didn't fix the prerequisites, return to the previous keyboard next time. */
     private var setupPromptShown = false
@@ -84,6 +91,12 @@ class ScribeInputMethodService :
 
     override fun onCreate() {
         super.onCreate()
+        contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+            false,
+            animatorScaleObserver
+        )
+        updateMicActivity()
         savedStateController.performAttach()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
@@ -91,6 +104,7 @@ class ScribeInputMethodService :
 
     override fun onDestroy() {
         destroyed = true
+        contentResolver.unregisterContentObserver(animatorScaleObserver)
         stopDictation(keepTrailingText = false)
         inputComposeView?.disposeComposition()
         inputComposeView = null
@@ -219,7 +233,7 @@ class ScribeInputMethodService :
         val stopping = activeSession
         activeSession = null
         dictationState = DictationState.IDLE
-        micLevel = 0f
+        if (micLevel != null) micLevel = 0f
         if (!keepTrailingText) {
             clearPartial(stopping ?: finishingSession)
             finishingSession = null
@@ -290,7 +304,22 @@ class ScribeInputMethodService :
         ?: TextJoining.leadingSeparator(session.connection.getTextBeforeCursor(1, 0))
             .also { session.pendingSeparator = it }
 
+    private fun updateMicActivity() {
+        // Android's Remove animations setting zeros this scale. The halo is drawn from audio
+        // levels, not a Compose animation, so we have to opt out of those updates ourselves.
+        val enabled = Settings.Global.getFloat(
+            contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) > 0f
+        if (enabled == (micLevel != null)) return
+        micLevel = if (enabled) 0f else null
+        activeSession?.let { it.request.onLevel = if (enabled) it.levelListener else null }
+    }
+
     private fun onMicLevel(session: EditorSession, level: Float) {
+        // A callback can already be queued when the halo is turned off.
+        if (micLevel == null) return
         if (activeSession === session && dictationState == DictationState.LISTENING) {
             micLevel = level
         }

@@ -27,7 +27,8 @@ internal object DictationEngine {
         val onPartial: (Long, String) -> Unit,
         val onFinal: (Long, String) -> Unit,
         val onError: (Failure) -> Unit,
-        val onLevel: ((Float) -> Unit)? = null
+        // The IME can turn off visual metering without restarting capture.
+        @Volatile var onLevel: ((Float) -> Unit)? = null
     )
 
     enum class Failure { BUSY, NO_MODEL, AUDIO, PERMISSION, RECOGNIZER }
