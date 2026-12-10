@@ -22,8 +22,9 @@ the device.
 - Android 13 (API 33) or newer (ARM64)
 - No transcript history, cloud services, or conventional keyboard
 
-This is an intentionally minimal, personal-use project rather than a polished
-general-purpose keyboard.
+Scribe works only as a keyboard, not as a standalone speech recognition
+provider for other apps. This is an intentionally minimal, personal-use project
+rather than a polished general-purpose keyboard.
 
 ## Setup
 

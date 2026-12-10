@@ -1,8 +1,6 @@
 package works.resolve.scribe
 
 import android.Manifest
-import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,9 +23,6 @@ class MainActivity : ComponentActivity() {
     private var imeEnabled by mutableStateOf(false)
     private var micGranted by mutableStateOf(false)
 
-    // Null when we cannot offer the voice input setup step on this device.
-    private var voiceInputSelected by mutableStateOf<Boolean?>(null)
-
     /**
      * Whether the mic permission has been requested from this install at
      * least once. Disambiguates `shouldShowRequestPermissionRationale`:
@@ -48,11 +43,9 @@ class MainActivity : ComponentActivity() {
                 SetupScreen(
                     imeEnabled = imeEnabled,
                     micGranted = micGranted,
-                    voiceInputSelected = voiceInputSelected,
                     models = models,
                     onOpenImeSettings = ::openImeSettings,
                     onRequestMicPermission = ::requestMicPermission,
-                    onOpenVoiceInputSettings = ::openVoiceInputSettings,
                     onDownloadModel = { ModelSetup.download(this, it) },
                     onUseModel = { ModelSetup.use(this, it) }
                 )
@@ -64,51 +57,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         imeEnabled = isImeEnabled(this)
         micGranted = hasMicPermission()
-        voiceInputSelected = readVoiceInputSelection()
-    }
-
-    private fun readVoiceInputSelection(): Boolean? {
-        if (voiceInputSettingsIntent() == null) return null
-        val selected = try {
-            Settings.Secure.getString(contentResolver, VOICE_RECOGNITION_SERVICE)
-        } catch (_: SecurityException) {
-            // Some Android builds may not expose this setting to third-party apps.
-            return null
-        }
-        return selected?.let(ComponentName::unflattenFromString) ==
-            ComponentName(this, ScribeRecognitionService::class.java)
     }
 
     private fun openImeSettings() {
         startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-    }
-
-    private fun voiceInputSettingsIntent(): Intent? {
-        // AOSP Settings only shows the voice input picker when this feature is present.
-        if (!packageManager.hasSystemFeature(FEATURE_VOICE_RECOGNIZERS)) return null
-        val intent = Intent(ACTION_LANGUAGE_SETTINGS)
-        val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY
-        // Only offer the shortcut when it leads to a single system Settings activity.
-        val activity = packageManager.queryIntentActivities(
-            intent,
-            PackageManager.ResolveInfoFlags.of(flags.toLong())
-        ).singleOrNull()?.activityInfo?.takeIf { it.exported } ?: return null
-        return intent.setClassName(activity.packageName, activity.name)
-    }
-
-    private fun openVoiceInputSettings() {
-        val intent = voiceInputSettingsIntent()
-        if (intent == null) {
-            voiceInputSelected = null
-            return
-        }
-        try {
-            startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            voiceInputSelected = null
-        } catch (_: SecurityException) {
-            voiceInputSelected = null
-        }
     }
 
     private fun requestMicPermission() {
@@ -156,11 +108,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val KEY_MIC_ASKED = "mic_asked_before"
-
-        // The Settings app's Languages page (not the locale picker). These names are not in the SDK.
-        private const val ACTION_LANGUAGE_SETTINGS = "android.settings.LANGUAGE_SETTINGS"
-        private const val FEATURE_VOICE_RECOGNIZERS = "android.software.voice_recognizers"
-        private const val VOICE_RECOGNITION_SERVICE = "voice_recognition_service"
 
         fun isImeEnabled(context: Context): Boolean =
             context.getSystemService(InputMethodManager::class.java)

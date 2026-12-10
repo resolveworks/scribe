@@ -16,7 +16,7 @@ import works.resolve.scribe.ime.AudioLevels
 
 /**
  * One cached recognizer per process and at most one microphone session. The worker
- * owns model loading and session start/stop across both Android services. Only the decoder
+ * owns model loading and the IME's session start/stop. Only the decoder
  * calls Sherpa during a session; the worker joins it before reusing or replacing
  * the recognizer. Callbacks are session-scoped and delivered on the main thread. Each
  * segment's partials and final share a segment ID.
@@ -95,7 +95,7 @@ internal object DictationEngine {
         main.post { session.request.onError(failure) }
     }
 
-    // Both hosts check permission before starting; revocation routes to onError.
+    // The IME checks permission before starting; revocation routes to onError.
     @SuppressLint("MissingPermission")
     private fun capture(session: Session, context: Context) {
         var recorder: AudioRecord? = null
