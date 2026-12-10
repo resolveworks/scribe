@@ -4,13 +4,13 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -49,36 +49,27 @@ internal fun ImeKeyboard(
     Surface(modifier = modifier.fillMaxWidth()) {
         // Insets protect system controls; the keyboard keeps its own breathing room even
         // when the IME window already excludes the navigation bar, or no strip is shown.
-        BoxWithConstraints(
+        val backSize = 48.dp
+        val groupGap = 32.dp
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(vertical = 12.dp)
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val inlineBack = maxWidth >= 600.dp
-            val backSize = 48.dp
             IconButton(
                 onClick = onBack,
-                modifier = Modifier
-                    .align(if (inlineBack) Alignment.CenterStart else Alignment.TopStart)
-                    .padding(start = 16.dp)
-                    .size(backSize)
+                modifier = Modifier.padding(end = groupGap).size(backSize)
             ) {
                 Icon(
                     painter = painterResource(R.drawable.arrow_back_24),
                     contentDescription = stringResource(R.string.ime_cd_back)
                 )
             }
-            // Equal-sized side keys keep the mic on center. At 600 dp the capped row
-            // also leaves room on either side for a separate keyboard-switch button.
             Row(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .padding(top = if (inlineBack) 0.dp else backSize)
-                    .widthIn(max = 448.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 KeyboardKey(
@@ -93,6 +84,9 @@ internal fun ImeKeyboard(
                     onClick = onEnter
                 )
             }
+            // Keep the dictation group centered when space permits. On narrower screens,
+            // give up trailing space rather than closing the gap to the keyboard switch.
+            Spacer(modifier = Modifier.width(backSize + groupGap))
         }
     }
 }
@@ -137,13 +131,13 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
     val statusText = stringResource(status)
     val actionText = stringResource(action)
 
-    Box(modifier = Modifier.size(100.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(92.dp), contentAlignment = Alignment.Center) {
         // Leave a visible ring even at quiet levels. Null means system animations are disabled.
         if (listening && level != null) {
             val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
             Canvas(modifier = Modifier.matchParentSize()) {
                 val maxRadius = size.minDimension / 2
-                val minRadius = minOf(42.dp.toPx(), maxRadius)
+                val minRadius = minOf(38.dp.toPx(), maxRadius)
                 val radius = minRadius + (maxRadius - minRadius) * level.coerceIn(0f, 1f)
                 drawCircle(color = haloColor, radius = radius)
             }
@@ -156,7 +150,7 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
                 IconButtonDefaults.filledTonalIconButtonColors()
             },
             modifier = Modifier
-                .size(72.dp)
+                .size(64.dp)
                 .semantics {
                     contentDescription = label
                     stateDescription = statusText
@@ -167,7 +161,7 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
             Icon(
                 painter = painterResource(icon),
                 contentDescription = null,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
     }
