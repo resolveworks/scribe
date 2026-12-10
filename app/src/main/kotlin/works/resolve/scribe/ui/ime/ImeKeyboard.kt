@@ -101,30 +101,23 @@ private fun KeyboardKey(@DrawableRes iconRes: Int, description: String, onClick:
 }
 
 /**
- * The keyboard is always listening while shown, so the mic is a status
- * indicator while the engine works — faded while the model loads, white
- * once actively listening, not clickable either way (there is no stop) —
- * and a retry or setup affordance otherwise.
- *
- * A translucent halo behind the button reflects the live input level
- * while listening (0..1), rendered directly from fresh capture levels;
- * a zero level leaves it barely peeking past the button. A null level
- * removes the halo entirely when Android animations are disabled.
+ * Tap to pause or resume dictation, cancel a pending start, or retry after an error.
+ * The halo reflects live input levels while listening and is omitted when
+ * Android animations are disabled (a null level).
  */
 @Composable
 private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit) {
     val listening = state == DictationState.LISTENING
-    val loading = state == DictationState.LOADING
     val description = stringResource(
-        when {
-            listening -> R.string.ime_cd_mic_listening
-            loading -> R.string.ime_cd_loading
-            state == DictationState.FAILED -> R.string.ime_cd_mic_retry
-            else -> R.string.ime_cd_mic_start
+        when (state) {
+            DictationState.LISTENING -> R.string.ime_cd_mic_stop
+            DictationState.LOADING -> R.string.ime_cd_mic_cancel
+            DictationState.FAILED -> R.string.ime_cd_mic_retry
+            DictationState.IDLE -> R.string.ime_cd_mic_start
         }
     )
     Box {
-        if (level != null) {
+        if (listening && level != null) {
             val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
             val haloRadius = (40 + 28 * level).dp
             Canvas(modifier = Modifier.size(72.dp)) {
@@ -133,28 +126,19 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
         }
         FilledIconButton(
             onClick = onClick,
-            enabled = !listening && !loading,
-            // Disabled yet white while listening: the full tone marks the live
-            // mic, while fading stays reserved for the loading state.
-            colors =
-                if (listening) {
-                    IconButtonDefaults.filledIconButtonColors(
-                        disabledContainerColor = MaterialTheme.colorScheme.primary,
-                        disabledContentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    IconButtonDefaults.filledIconButtonColors()
-                },
+            colors = if (listening) {
+                IconButtonDefaults.filledIconButtonColors()
+            } else {
+                IconButtonDefaults.filledTonalIconButtonColors()
+            },
             modifier = Modifier.size(72.dp)
         ) {
             Icon(
                 painter = painterResource(
-                    if (state ==
-                        DictationState.FAILED
-                    ) {
-                        R.drawable.mic_alert_24
-                    } else {
-                        R.drawable.mic_24
+                    when (state) {
+                        DictationState.FAILED -> R.drawable.mic_alert_24
+                        DictationState.IDLE -> R.drawable.mic_off_24
+                        DictationState.LOADING, DictationState.LISTENING -> R.drawable.mic_24
                     }
                 ),
                 contentDescription = description,

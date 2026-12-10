@@ -4,9 +4,11 @@ Scribe is a small, privacy-first voice input keyboard for Android. I wrote it
 mostly for personal use because I wanted a good voice keyboard for the latest
 GrapheneOS.
 
-When Scribe is selected, it listens while the keyboard is visible and inserts
-speech into the focused text field. Text appears as you speak and is committed
-when the recognizer detects the end of a phrase.
+When Scribe is selected, it starts listening as soon as the keyboard opens.
+Tap the center microphone button to pause, and tap it again to resume. A short
+haptic tap lets you know when the microphone is ready. Text appears in the
+focused field as you speak and is committed when the recognizer detects the end
+of a phrase.
 
 Speech recognition is provided by
 [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) and runs entirely on

@@ -45,6 +45,9 @@ class ScribeInputMethodService :
     private var destroyed = false
     private var inputViewActive = false
 
+    // Keep an explicit pause across editor restarts until the keyboard is hidden.
+    private var micPaused = false
+
     private inner class EditorSession(val connection: InputConnection, fromMic: Boolean) {
         // Editing state is only accessed on the main thread.
         val edits = DictationEdits()
@@ -62,7 +65,7 @@ class ScribeInputMethodService :
     /** The worker checks this before starting capture after a blocking model load. */
     @Volatile private var activeSession: EditorSession? = null
 
-    /** A hidden keyboard may flush into the same editor until the next input/view starts. */
+    /** A paused or hidden keyboard may flush into the same editor until the next session. */
     private var finishingSession: EditorSession? = null
 
     private var dictationState by mutableStateOf(DictationState.IDLE)
@@ -120,9 +123,8 @@ class ScribeInputMethodService :
             setViewTreeLifecycleOwner(this@ScribeInputMethodService)
             setViewTreeSavedStateRegistryOwner(this@ScribeInputMethodService)
         }
-        // The keyboard is open exactly while dictation is wanted, so keep
-        // the screen awake for the life of its window: the flag is inert the
-        // moment the IME dialog hides, no state tracking needed.
+        // Keep the screen awake while the keyboard is open so it won't time
+        // out during dictation. The flag is inert when the IME dialog hides.
         window?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         return ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@ScribeInputMethodService)
@@ -154,7 +156,7 @@ class ScribeInputMethodService :
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         inputViewActive = true
-        startDictation()
+        if (!micPaused) startDictation()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -178,6 +180,7 @@ class ScribeInputMethodService :
     override fun onWindowHidden() {
         super.onWindowHidden()
         inputViewActive = false
+        micPaused = false
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
     }
 
@@ -209,14 +212,21 @@ class ScribeInputMethodService :
 
     // -- Dictation -----------------------------------------------------------
 
-    private fun onMicClicked() = startDictation(fromMic = true)
+    private fun onMicClicked() {
+        if (destroyed || !inputViewActive) return
+        micPaused = activeSession != null
+        if (micPaused) {
+            stopDictation(keepTrailingText = true)
+        } else {
+            startDictation(fromMic = true)
+        }
+    }
 
     private fun startDictation(fromMic: Boolean = false) {
         if (destroyed || !inputViewActive || activeSession != null) return
         val connection = currentInputConnection ?: return
-        // A quick reopen must not let the previous session edit this field.
-        clearPartial(finishingSession)
-        finishingSession = null
+        // A quick resume or reopen must not let the previous session edit this field.
+        clearFinishingSession()
         if (!hasMicPermission()) {
             handlePrerequisitesMissing(fromMic)
             return
@@ -235,8 +245,8 @@ class ScribeInputMethodService :
         dictationState = DictationState.IDLE
         if (micLevel != null) micLevel = 0f
         if (!keepTrailingText) {
-            clearPartial(stopping ?: finishingSession)
-            finishingSession = null
+            clearPartial(stopping)
+            clearFinishingSession()
         } else if (stopping != null) {
             finishingSession = stopping
         }
@@ -246,14 +256,15 @@ class ScribeInputMethodService :
             engine.stop(stopping.request, keepTrailingText)
             if (keepTrailingText) {
                 // The decoder has posted any remaining finals before stop returns.
-                main.post {
-                    if (finishingSession === stopping) {
-                        clearPartial(stopping)
-                        finishingSession = null
-                    }
-                }
+                main.post { clearFinishingSession(stopping) }
             }
         }
+    }
+
+    private fun clearFinishingSession(session: EditorSession? = finishingSession) {
+        if (finishingSession !== session) return
+        finishingSession = null
+        clearPartial(session)
     }
 
     private fun onEngineReady(session: EditorSession) {
@@ -319,10 +330,8 @@ class ScribeInputMethodService :
 
     private fun onMicLevel(session: EditorSession, level: Float) {
         // A callback can already be queued when the halo is turned off.
-        if (micLevel == null) return
-        if (activeSession === session && dictationState == DictationState.LISTENING) {
-            micLevel = level
-        }
+        if (micLevel == null || activeSession !== session) return
+        micLevel = level
     }
 
     private fun onEngineError(

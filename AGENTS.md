@@ -5,8 +5,9 @@ Deliberately an MVP — see the hard rules before adding scope.
 
 ## Scope / MVP
 
-- A voice-input IME, always listening while the keyboard is shown. Streaming
-  recognizers compose live hypotheses and commit at endpoints.
+- A voice-input IME that starts listening when the keyboard opens, with a mic
+  button to pause or resume. Streaming recognizers compose live hypotheses and
+  commit at endpoints.
 - A minimal Compose setup activity: enable the IME, grant the microphone
   permission, and download and select a speech model. Default Material 3
   look, dynamic system colors, no custom styling.
