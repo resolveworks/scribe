@@ -11,6 +11,7 @@
     <string name="setup_enable_ime">Enable keyboard</string>
     <string name="setup_grant_mic">Allow microphone</string>
     <string name="setup_voice_input">Set up voice input</string>
+    <string name="setup_voice_input_status">Scribe is the default: %1$s</string>
     <string name="setup_models_title">Speech models</string>
     <string name="setup_language">Language</string>
     <string name="setup_languages_all">All languages</string>

@@ -55,6 +55,7 @@ import works.resolve.scribe.ui.theme.ScribeTheme
 internal fun SetupScreen(
     imeEnabled: Boolean,
     micGranted: Boolean,
+    voiceInputSelected: Boolean?,
     models: ModelSetupState,
     onOpenImeSettings: () -> Unit,
     onRequestMicPermission: () -> Unit,
@@ -122,6 +123,18 @@ internal fun SetupScreen(
                         done = micGranted
                     )
 
+                    if (voiceInputSelected != null) {
+                        SetupStep(
+                            headline = stringResource(R.string.setup_voice_input),
+                            status = stringResource(
+                                R.string.setup_voice_input_status,
+                                if (voiceInputSelected) yes else no
+                            ),
+                            iconRes = R.drawable.mic_24,
+                            done = voiceInputSelected
+                        )
+                    }
+
                     if (!imeEnabled) {
                         Button(
                             onClick = onOpenImeSettings,
@@ -142,11 +155,13 @@ internal fun SetupScreen(
                             Text(stringResource(R.string.setup_grant_mic))
                         }
                     }
-                    OutlinedButton(
-                        onClick = onOpenVoiceInputSettings,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    ) {
-                        Text(stringResource(R.string.setup_voice_input))
+                    if (voiceInputSelected == false) {
+                        OutlinedButton(
+                            onClick = onOpenVoiceInputSettings,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        ) {
+                            Text(stringResource(R.string.setup_voice_input))
+                        }
                     }
                 }
             }
@@ -367,6 +382,7 @@ private fun SetupScreenPreview() {
         SetupScreen(
             imeEnabled = true,
             micGranted = true,
+            voiceInputSelected = true,
             models = ModelSetupState(
                 loading = false,
                 models = listOf(active, unpacking),
