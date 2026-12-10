@@ -4,10 +4,13 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -44,31 +47,52 @@ internal fun ImeKeyboard(
     modifier: Modifier = Modifier
 ) {
     Surface(modifier = modifier.fillMaxWidth()) {
-        // Wrap the 56 dp controls row, and let the surface paint behind the navigation bar.
-        Row(
+        // Insets protect system controls; the keyboard keeps its own breathing room even
+        // when the IME window already excludes the navigation bar, or no strip is shown.
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .navigationBarsPadding()
+                .padding(vertical = 12.dp)
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            val inlineBack = maxWidth >= 600.dp
+            val backSize = 48.dp
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(if (inlineBack) Alignment.CenterStart else Alignment.TopStart)
+                    .padding(start = 16.dp)
+                    .size(backSize)
+            ) {
                 Icon(
                     painter = painterResource(R.drawable.arrow_back_24),
                     contentDescription = stringResource(R.string.ime_cd_back)
                 )
             }
-            KeyboardKey(
-                iconRes = R.drawable.backspace_24,
-                description = stringResource(R.string.ime_cd_delete),
-                onClick = onDelete
-            )
-            MicControl(state, level, onMicClick)
-            KeyboardKey(
-                iconRes = R.drawable.keyboard_return_24,
-                description = stringResource(R.string.ime_cd_enter),
-                onClick = onEnter
-            )
+            // Equal-sized side keys keep the mic on center. At 600 dp the capped row
+            // also leaves room on either side for a separate keyboard-switch button.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = if (inlineBack) 0.dp else backSize)
+                    .widthIn(max = 448.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KeyboardKey(
+                    iconRes = R.drawable.backspace_24,
+                    description = stringResource(R.string.ime_cd_delete),
+                    onClick = onDelete
+                )
+                MicControl(state, level, onMicClick)
+                KeyboardKey(
+                    iconRes = R.drawable.keyboard_return_24,
+                    description = stringResource(R.string.ime_cd_enter),
+                    onClick = onEnter
+                )
+            }
         }
     }
 }
@@ -113,13 +137,13 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
     val statusText = stringResource(status)
     val actionText = stringResource(action)
 
-    Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-        // Keep the halo inside the row. A null level means system animations are disabled.
+    Box(modifier = Modifier.size(100.dp), contentAlignment = Alignment.Center) {
+        // Leave a visible ring even at quiet levels. Null means system animations are disabled.
         if (listening && level != null) {
             val haloColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
             Canvas(modifier = Modifier.matchParentSize()) {
                 val maxRadius = size.minDimension / 2
-                val minRadius = minOf(24.dp.toPx(), maxRadius)
+                val minRadius = minOf(42.dp.toPx(), maxRadius)
                 val radius = minRadius + (maxRadius - minRadius) * level.coerceIn(0f, 1f)
                 drawCircle(color = haloColor, radius = radius)
             }
@@ -132,7 +156,7 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
                 IconButtonDefaults.filledTonalIconButtonColors()
             },
             modifier = Modifier
-                .size(48.dp)
+                .size(72.dp)
                 .semantics {
                     contentDescription = label
                     stateDescription = statusText
@@ -143,13 +167,14 @@ private fun MicControl(state: DictationState, level: Float?, onClick: () -> Unit
             Icon(
                 painter = painterResource(icon),
                 contentDescription = null,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(32.dp)
             )
         }
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "Compact", widthDp = 360, showBackground = true)
+@Preview(name = "Wide", widthDp = 800, showBackground = true)
 @Composable
 private fun ImeKeyboardPreview() {
     ScribeTheme {
