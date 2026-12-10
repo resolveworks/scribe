@@ -13,8 +13,8 @@ android {
         applicationId = "works.resolve.scribe"
         minSdk = 33
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.4.0"
+        versionCode = 9
+        versionName = "0.5.0"
 
         // Keep the APK small by shipping native libraries only for ARM64.
         ndk {
